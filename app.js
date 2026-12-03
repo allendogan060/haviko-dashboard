@@ -1030,11 +1030,8 @@ function setSyncState(kind, text) {
 }
 
 function blockOperationalAction() {
-  toast(
-    "Nur in der App",
-    "Bestellen, Platzieren, Bezahlen und Abschließen sind ausschließlich in der Haviko-App möglich. Das Web-Dashboard ist zur Ansicht und Verwaltung gedacht.",
-    "error"
-  );
+  if (navigator.onLine) return false;
+  toast("Keine Verbindung", "Platzieren, Bonieren und Bezahlen brauchen eine Internetverbindung.", "error");
   return true;
 }
 
@@ -1453,6 +1450,7 @@ const BZ_ROUTE_ICONS = {
   more: "menu", "more-desktop": "menu"
 };
 const BZ_ICONS = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',
   tray: '<path d="M3 13l3-8h12l3 8v6a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><path d="M3 13h5l1 2h6l1-2h5"/>',
@@ -1826,11 +1824,8 @@ function renderCounter() {
             </div>`).join("") : emptyHTML("Warenkorb leer", "Wähle links Produkte aus.")}
         </div>
         <div class="section-body">
-          <div class="inline-alert">
-            <strong>Web-Abschluss benötigt zentrale Fiskal-RPC</strong>
-            <span>Produktauswahl und Warenkorb sind vorbereitet. Zahlung/Beleg werden erst aktiviert, sobald Web und App dieselbe serverseitige Checkout-Transaktion nutzen.</span>
-          </div>
-          <button class="primary full" type="button" data-action="counter-checkout" ${!app.counterCart.length || !cashDay || !fiscalReady ? "disabled" : ""}>Zahlung vorbereiten</button>
+
+          <button class="primary full" type="button" data-action="counter-checkout" ${!app.counterCart.length || !cashDay ? "disabled" : ""}>Bezahlen · ${formatCurrency(cartTotal)}</button>
         </div>
       </aside>
     </div>
@@ -1910,24 +1905,56 @@ function removeCounterCartItem(itemID) {
 }
 
 function openCounterCheckout() {
-  const cashDay = activeCashDay();
-  const methods = activePaymentMethods();
+  if (blockOperationalAction()) return;
+  if (!app.fiscalStatus) loadFiscalStatus();
+  const methods = bzPayMethods();
+  if (!app.payMethodID || !methods.some((m) => m.id === app.payMethodID)) app.payMethodID = methods[0]?.id || "";
+  const total = counterCartTotal();
   openModal({
     eyebrow: "Theke",
-    title: "Zahlung vorbereiten",
+    title: "Bezahlen",
     body: `
-      <div class="detail-list">
-        <div><span>Summe</span><strong>${formatCurrency(counterCartTotal())}</strong></div>
-        <div><span>Kassentag</span><strong>${cashDay ? "Offen" : "Geschlossen"}</strong></div>
-        <div><span>Zahlungsarten</span><strong>${methods.map((method) => method.name).join(", ") || "Keine"}</strong></div>
-      </div>
-      <div class="inline-alert">
-        <strong>Checkout noch nicht freigeschaltet</strong>
-        <span>Für App/Web-Gleichstand fehlt noch die gemeinsame serverseitige Checkout-Transaktion mit Fiskalbeleg, Idempotency und Gutscheinbuchung.</span>
-      </div>
-    `,
-    footer: `<button class="primary" type="button" data-modal-action="close">Fertig</button>`
+      <div class="bz-pay">
+        <div class="bz-pay-total"><small>Summe</small><strong>${formatCurrency(total)}</strong></div>
+        <div class="bz-bon">${app.counterCart.map((item) => `<div class="bz-bonrow"><span>${Number(item.quantity || 1)}× ${escapeHTML(item.name)}</span><strong>${formatCurrency(Number(item.price || 0) * Number(item.quantity || 1))}</strong></div>`).join("")}</div>
+        <div class="bz-methods">
+          ${methods.map((method) => `<button class="bz-method ${method.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${method.id}" data-table="counter">${bzIcon(method.kind === "Bar" || /bar/i.test(method.name) ? "box" : "card")}<span>${escapeHTML(method.name)}</span></button>`).join("")}
+        </div>
+        <p class="bz-muted">Der Beleg wird über die TSE signiert, genau wie in der App.</p>
+      </div>`,
+    footer: `
+      <button class="secondary" type="button" data-modal-action="close">Abbrechen</button>
+      <button class="primary bz-green" type="button" data-modal-action="submit-counter-payment" ${total > 0 && app.payMethodID && activeCashDay() ? "" : "disabled"}>Kassieren · ${formatCurrency(total)}</button>`
   });
+}
+
+async function submitCounterPayment() {
+  if (blockOperationalAction() || app.paying) return;
+  const method = bzPayMethods().find((m) => m.id === app.payMethodID);
+  const gross = Math.round(counterCartTotal() * 100) / 100;
+  if (!method || gross <= 0 || !activeCashDay()) return;
+  const lineItems = app.counterCart.map((item) => {
+    const product = app.data.products.find((p) => p.id === item.productID);
+    return { id: uuid(), name: item.name, quantity: Number(item.quantity || 1), unitPrice: Number(item.price || 0), taxRate: Number(item.taxRate ?? product?.taxRate ?? 19), itemKind: "product" };
+  });
+  const sale = {
+    id: uuid(),
+    items: app.counterCart.map((item) => ({ id: uuid(), productID: item.productID, name: item.name, station: item.station || "Theke", price: Number(item.price || 0), quantity: Number(item.quantity || 1), variants: [], extras: [], notes: "", allergens: [] })),
+    amount: gross, methodName: method.name, createdBy: app.workspace.displayName || "", createdAt: swiftDate()
+  };
+  const button = document.querySelector('[data-modal-action="submit-counter-payment"]');
+  if (button) { button.disabled = true; button.textContent = "Wird signiert …"; }
+  app.paying = true;
+  try {
+    const receipt = await bzRecordSale({
+      source: "Theke", sourceName: "Theke", lineItems, gross, tip: 0, method,
+      extraPatch: { counterSales: [sale, ...(app.data.counterSales || [])] }
+    });
+    if (receipt) { app.counterCart = []; await bzShowReceipt(receipt); }
+    else if (button) { button.disabled = false; button.textContent = "Erneut versuchen"; }
+  } finally {
+    app.paying = false;
+  }
 }
 
 function openVoucherDetail(voucherID) {
@@ -4032,19 +4059,42 @@ function openTable(tableID) {
     ? app.data.reservations.find((item) => item.tableID === tableID && item.status === "Platziert")
     : null;
   const total = tableRunningTotal(tableID);
+  const open = tableRemainingBalance(tableID);
+  const capacity = Number(table.capacity || table.seats || 1);
+  const cashDay = activeCashDay();
+  const name = table.number ? `${table.name} · ${table.number}` : table.name;
+  const action = (icon, title, sub, attrs, tone = "") => `
+    <button class="bz-sheet-action ${tone}" type="button" ${attrs}>
+      <span class="ic">${bzIcon(icon)}</span><span class="tx"><b>${title}</b>${sub ? `<small>${sub}</small>` : ""}</span>${bzIcon("chev", "chev")}
+    </button>`;
+  let actions = "";
+  if (table.status === "frei" || table.status === "reserviert") {
+    actions += `
+      <div class="bz-stepper">
+        <span>Gäste</span>
+        <button type="button" onclick="const i=document.getElementById('walkin-guests');i.value=Math.max(1,Number(i.value)-1)">−</button>
+        <input id="walkin-guests" type="number" min="1" max="${capacity}" value="${Math.min(2, capacity)}">
+        <button type="button" onclick="const i=document.getElementById('walkin-guests');i.value=Math.min(${capacity},Number(i.value)+1)">+</button>
+      </div>
+      ${action("team", "Gäste platzieren", `Laufkundschaft an ${escapeHTML(name)}`, `data-modal-action="walkin" data-id="${table.id}" ${cashDay ? "" : "disabled"}`, "accent")}
+      ${reservation ? action("calendar", `${escapeHTML(reservation.name)} platzieren`, `${Number(reservation.guests)} Personen · ${formatDate(reservation.time, { hour: "2-digit", minute: "2-digit" })} Uhr`, `data-modal-action="place-reservation" data-id="${reservation.id}" ${cashDay ? "" : "disabled"}`) : ""}`;
+  } else if (table.status === "besetzt") {
+    actions += `
+      ${action("tray", "Bonieren", "Produkte bestellen und an Küche/Bar senden", `data-modal-action="order" data-id="${table.id}"`, "accent")}
+      ${action("card", open > 0.004 ? `Bezahlen · ${formatCurrency(open)}` : "Bezahlen", open > 0.004 ? "Kassieren mit TSE-Beleg" : "Noch nichts boniert", `data-modal-action="pay" data-id="${table.id}" ${open > 0.004 ? "" : "disabled"}`)}
+      ${open <= 0.004 ? action("lock", "Tisch freigeben", "Gäste sind gegangen", `data-modal-action="end-visit" data-id="${table.id}"`) : ""}`;
+  } else if (table.status === "reinigen") {
+    actions += action("check", "Tisch ist sauber", "Wieder als frei markieren", `data-modal-action="cleaned" data-id="${table.id}"`, "accent");
+  }
   const body = `
-    <div class="metric-grid">
-      ${metric("Status", table.status, table.area)}
-      ${metric("Gäste", `${table.guests || 0}/${table.capacity}`, reservation?.name || "Keine Reservierung")}
+    <div class="bz-sheet-head ${table.status === "besetzt" ? "occ" : table.status === "reserviert" ? "res" : ""}">
+      <div><small>${escapeHTML(table.area)}</small><strong>${escapeHTML(table.status)}</strong></div>
+      <div><small>Gäste</small><strong>${table.guests || 0}/${capacity}</strong></div>
+      <div><small>Umsatz</small><strong>${formatCurrency(total)}</strong></div>
     </div>
-    ${reservation && ["frei", "reserviert"].includes(table.status) ? `
-      <div class="review-block">
-        <strong>${escapeHTML(reservation.name)}</strong>
-        <p>${Number(reservation.guests)} Personen · ${formatDate(reservation.time)}</p>
-      </div>` : ""}
-    ${table.status === "besetzt" ? `
-      <div class="review-block"><strong>Laufender Umsatz: ${formatCurrency(total)}</strong></div>
-    ` : ""}
+    ${seatedReservation ? `<p class="bz-muted">${escapeHTML(seatedReservation.name)}${seatedReservation.seatedAt ? ` · ${bzSeatedSince(seatedReservation)}` : ""}</p>` : ""}
+    ${cashDay ? "" : `<div class="inline-alert"><strong>Kein Tag geöffnet</strong><span>Ohne geöffneten Tag können keine Gäste platziert und nichts kassiert werden.</span></div>`}
+    <div class="bz-sheet-actions">${actions}</div>
     ${seatedReservation ? `
       <label class="field"><span>Stimmung</span>
         <select onchange="setTableMood('${seatedReservation.id}', this.value)">
@@ -4053,11 +4103,9 @@ function openTable(tableID) {
           <option value="yellow" ${seatedReservation.moodFlag === "yellow" ? "selected" : ""}>Gelb</option>
           <option value="red" ${seatedReservation.moodFlag === "red" ? "selected" : ""}>Rot</option>
         </select>
-      </label>
-    ` : ""}
-    <p class="modal-note">Platzieren, Bestellen, Bezahlen und Abschließen sind ausschließlich in der Haviko-App möglich. Das Web-Dashboard zeigt den Status nur an.</p>
+      </label>` : ""}
   `;
-  openModal({ eyebrow: table.area, title: table.number ? `${table.name} · ${table.number}` : table.name, body });
+  openModal({ eyebrow: table.area, title: name, body });
 }
 
 async function setTableMood(reservationID, mood) {
@@ -4134,6 +4182,228 @@ async function setTableStatus(tableID, status, guests = 0) {
   }
   if (await savePatch(patch, status === "frei" ? "Tisch ist wieder frei." : "Besuch wurde beendet.")) {
     closeModal();
+  }
+}
+
+function bzPayMethods() {
+  return activePaymentMethods().filter((method) => !["Gutschein", "Rechnung"].includes(method.kind) && !/gutschein|rechnung/i.test(method.name || ""));
+}
+
+function openPayment(tableID) {
+  if (blockOperationalAction()) return;
+  if (!app.fiscalStatus) loadFiscalStatus();
+  const table = app.data.tables.find((item) => item.id === tableID);
+  if (!table) return;
+  const paid = Number(app.data.tablePaidAmounts?.[tableID] || 0);
+  const open = tableRemainingBalance(tableID);
+  const methods = bzPayMethods();
+  if (!app.payMethodID || !methods.some((m) => m.id === app.payMethodID)) app.payMethodID = methods[0]?.id || "";
+  const items = (app.data.tableSaleItems?.[tableID] || []);
+  const name = table.number ? `${table.name} · ${table.number}` : table.name;
+  openModal({
+    eyebrow: "Bezahlen",
+    title: name,
+    body: `
+      <div class="bz-pay">
+        <div class="bz-pay-total"><small>Offen</small><strong>${formatCurrency(open)}</strong></div>
+        ${items.length ? `<div class="bz-bon">${items.map((item) => `<div class="bz-bonrow"><span>${Number(item.quantity || 1)}× ${escapeHTML(item.name)}</span><strong>${formatCurrency(Number(item.price || 0) * Number(item.quantity || 1))}</strong></div>`).join("")}</div>` : ""}
+        ${paid > 0.004 ? `<div class="inline-alert"><strong>Teilzahlung aus der App</strong><span>Für diesen Tisch wurde schon in der App teilweise kassiert. Bitte den Rest auch in der App kassieren.</span></div>` : ""}
+        <div class="bz-methods">
+          ${methods.map((method) => `<button class="bz-method ${method.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${method.id}" data-table="${tableID}">${bzIcon(method.kind === "Bar" || /bar/i.test(method.name) ? "box" : "card")}<span>${escapeHTML(method.name)}</span></button>`).join("") || `<p class="bz-muted">Keine Zahlungsart aktiv.</p>`}
+        </div>
+        <label class="field"><span>Trinkgeld (optional)</span><input id="pay-tip" type="number" min="0" step="0.5" inputmode="decimal" placeholder="0,00"></label>
+        <p class="bz-muted">Der Beleg wird über die TSE signiert, genau wie in der App.</p>
+      </div>`,
+    footer: `
+      <button class="secondary" type="button" data-modal-action="close">Abbrechen</button>
+      <button class="primary bz-green" type="button" data-modal-action="submit-payment" data-id="${tableID}" ${open > 0.004 && paid <= 0.004 && app.payMethodID && activeCashDay() ? "" : "disabled"}>Kassieren · ${formatCurrency(open)}</button>`
+  });
+}
+
+async function bzSignFiscalSale({ receiptID, paymentID, items, gross, tip, method, source, sourceName, cashDay }) {
+  const taxGroups = {};
+  items.forEach((item) => {
+    const rate = Number(item.taxRate ?? 19);
+    taxGroups[rate] = (taxGroups[rate] || 0) + Number(item.unitPrice) * Number(item.quantity);
+  });
+  const taxBreakdown = Object.entries(taxGroups).map(([rate, grossAmount]) => {
+    const net = grossAmount / (1 + Number(rate) / 100);
+    return { rate: Number(rate), netAmount: Math.round(net * 100) / 100, taxAmount: Math.round((grossAmount - net) * 100) / 100 };
+  });
+  const isTest = app.fiscalStatus?.register?.is_test_mode ?? app.fiscalStatus?.register?.isTestMode;
+  const request = {
+    restaurantID: app.workspace.restaurantId,
+    idempotencyKey: receiptID,
+    kind: "sale",
+    paymentRecordID: paymentID,
+    originalReceiptID: null,
+    items: items.map((item) => ({ id: item.id, name: item.name, quantity: item.quantity, unitPrice: item.unitPrice, taxRate: item.taxRate, itemKind: item.itemKind })),
+    taxBreakdown,
+    grossAmount: gross,
+    paymentMethodName: method.name,
+    paymentBreakdown: [{ methodName: method.name, amount: gross }],
+    tipAmount: tip,
+    discountAmount: 0,
+    source,
+    sourceName,
+    createdByName: app.workspace.displayName || "",
+    deviceID: bzDeviceID(),
+    cashDaySessionID: cashDay?.id || null,
+    ...(typeof isTest === "boolean" ? { expectedTestMode: isTest } : {})
+  };
+  try {
+    await ensureSession();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    const response = await fetch(`${SUPABASE_URL}/functions/v1/tse-sign`, {
+      method: "POST", headers: authHeaders(), body: JSON.stringify(request), signal: controller.signal
+    });
+    clearTimeout(timer);
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body.receipt) return { state: "errorFinal", error: body.error || `Server hat abgelehnt (${response.status}).` };
+    const r = body.receipt;
+    const state = r.fiscalization_state === "ready" ? "ready" : r.fiscalization_state === "testMode" ? "testMode" : "outageFinal";
+    return { state, remote: r, warning: body.warning || null };
+  } catch (error) {
+    if (error?.name === "AbortError") return { state: "pendingResponse", error: "Antwort der TSE-Signierung steht noch aus." };
+    return { state: "outageFinal", error: "TSE-Ausfall: Verbindung zu Haviko/fiskaly konnte nicht aufgebaut werden." };
+  }
+}
+
+function bzDeviceID() {
+  let id = localStorage.getItem("haviko.web.deviceID");
+  if (!id) { id = `web-${uuid()}`; localStorage.setItem("haviko.web.deviceID", id); }
+  return id;
+}
+
+async function bzRecordSale({ source, sourceName, lineItems, gross, tip, method, extraPatch }) {
+  const cashDay = activeCashDay();
+  const receiptID = uuid();
+  const paymentID = uuid();
+  const signed = await bzSignFiscalSale({ receiptID, paymentID, items: lineItems, gross: gross + tip, tip, method, source, sourceName, cashDay });
+  const r = signed.remote || {};
+  const year = new Date().getFullYear();
+  const now = swiftDate();
+  const isoToSwift = (value) => value ? swiftDate(new Date(value)) : null;
+  const payment = {
+    id: paymentID, amount: gross + tip, methodID: method.id, methodName: method.name,
+    source, sourceName, createdBy: app.workspace.displayName || "", voucherCode: "", note: "",
+    saleAmount: gross, tipAmount: tip, createdAt: now
+  };
+  const receipt = {
+    id: receiptID,
+    invoiceNumber: r.invoice_number || `${app.data.fiscalConfiguration?.receiptPrefix || "SV"}-${year}-W${Date.now().toString().slice(-8)}`,
+    kind: "sale", paymentRecordID: paymentID, originalReceiptID: null,
+    items: lineItems, grossAmount: gross + tip, paymentMethodName: method.name,
+    source, sourceName, createdBy: app.workspace.displayName || "", note: "",
+    cashDaySessionID: cashDay?.id || null, createdAt: now,
+    fiscalizationState: signed.state,
+    isTestReceipt: r.is_test_mode ?? null,
+    cashRegisterSerialNumber: r.cash_register_serial_number || app.data.fiscalConfiguration?.cashRegisterSerialNumber || null,
+    tseSerialNumber: r.tse_serial_number || null,
+    tseTransactionNumber: r.tse_transaction_number ?? null,
+    tseSignatureCounter: r.tse_signature_counter ?? null,
+    tseStartedAt: isoToSwift(r.tse_started_at), tseFinishedAt: isoToSwift(r.tse_finished_at),
+    tseSignature: r.tse_signature || null, tseProcessType: r.tse_process_type || null, tseProcessData: r.tse_process_data || null,
+    lastSyncError: signed.error || signed.warning || null
+  };
+  const patch = {
+    paymentRecords: [payment, ...(app.data.paymentRecords || [])],
+    fiscalReceipts: [receipt, ...(app.data.fiscalReceipts || [])],
+    ...extraPatch
+  };
+  const ok = await savePatch(patch, signed.state === "ready" || signed.state === "testMode" ? "Zahlung gespeichert und signiert." : "Zahlung gespeichert. Hinweis: " + (signed.error || "TSE-Ausfall"));
+  return ok ? receipt : null;
+}
+
+async function submitPayment(tableID) {
+  if (blockOperationalAction() || app.paying) return;
+  const table = app.data.tables.find((item) => item.id === tableID);
+  const method = bzPayMethods().find((m) => m.id === app.payMethodID);
+  const gross = Math.round(tableRemainingBalance(tableID) * 100) / 100;
+  if (!table || !method || gross <= 0 || !activeCashDay()) return;
+  const tip = Math.max(0, Math.round(Number(String($("pay-tip")?.value || "0").replace(",", ".")) * 100) / 100 || 0);
+  const name = table.number ? `${table.name} · ${table.number}` : table.name;
+  const lineItems = [{ id: uuid(), name: `Zahlung ${name}`, quantity: 1, unitPrice: gross, taxRate: 0, itemKind: "product" }];
+  if (tip > 0) lineItems.push({ id: uuid(), name: "Trinkgeld", quantity: 1, unitPrice: tip, taxRate: 0, itemKind: "product" });
+  const tables = structuredClone(app.data.tables);
+  const t = tables.find((item) => item.id === tableID);
+  t.guests = 0; t.status = "reinigen"; t.statusChangedAt = swiftDate();
+  const reservations = structuredClone(app.data.reservations);
+  reservations.forEach((item) => { if (item.tableID === tableID && item.status === "Platziert") item.status = "Abgeschlossen"; });
+  const button = document.querySelector('[data-modal-action="submit-payment"]');
+  if (button) { button.disabled = true; button.textContent = "Wird signiert …"; }
+  app.paying = true;
+  try {
+    const receipt = await bzRecordSale({
+      source: "Tisch", sourceName: name, lineItems, gross, tip, method,
+      extraPatch: {
+        tables, reservations,
+        tableOrders: { ...(app.data.tableOrders || {}), [tableID]: [] },
+        tableSaleItems: { ...(app.data.tableSaleItems || {}), [tableID]: [] },
+        tableRevenue: { ...(app.data.tableRevenue || {}), [tableID]: 0 }
+      }
+    });
+    if (receipt) await bzShowReceipt(receipt, tableID);
+    else if (button) { button.disabled = false; button.textContent = "Erneut versuchen"; }
+  } finally {
+    app.paying = false;
+  }
+}
+
+async function bzShowReceipt(receipt, tableID = null) {
+  const config = app.data.digitalReceiptConfiguration || {};
+  let url = "";
+  if (config.enabled !== false) {
+    try {
+      const guest = tableID ? app.data.reservations.find((item) => item.tableID === tableID && ["Platziert", "Abgeschlossen"].includes(item.status) && item.email) : null;
+      const booking = app.data.onlineBookingConfiguration?.restaurant || {};
+      const token = await rpc("publish_public_receipt", {
+        p_restaurant_id: app.workspace.restaurantId,
+        p_invoice_number: receipt.invoiceNumber,
+        p_items: receipt.items.map((item) => ({ id: item.id, name: item.name, quantity: item.quantity, unit_price: item.unitPrice, tax_rate: item.taxRate, item_kind: item.itemKind })),
+        p_gross_amount: receipt.grossAmount,
+        p_payment_method_name: receipt.paymentMethodName,
+        p_source_name: receipt.sourceName,
+        p_restaurant_name: app.data.restaurantName || app.workspace.restaurantName || "",
+        p_tip_link_url: config.tipLinkURL || "",
+        p_guest_email: guest?.email || null,
+        p_tse_serial_number: receipt.tseSerialNumber,
+        p_tse_transaction_number: receipt.tseTransactionNumber,
+        p_tse_signature_counter: receipt.tseSignatureCounter,
+        p_tse_signature: receipt.tseSignature,
+        p_cash_register_serial_number: receipt.cashRegisterSerialNumber,
+        p_qr_code_data: receipt.tseProcessData,
+        p_company_name: null,
+        p_logo_data: null,
+        p_restaurant_address: booking.address || null,
+        p_restaurant_phone: booking.phone || null,
+        p_restaurant_email: booking.email || null
+      });
+      if (token) url = `https://gastportal.haviko.de/?receipt=${String(token).toLowerCase()}`;
+    } catch (error) {
+      console.warn("Digitaler Beleg", error);
+    }
+  }
+  openModal({
+    eyebrow: "Bezahlt",
+    title: receipt.invoiceNumber,
+    body: `
+      <div class="bz-paid">
+        <span class="bz-paid-check">${bzIcon("check")}</span>
+        <strong>${formatCurrency(receipt.grossAmount)} · ${escapeHTML(receipt.paymentMethodName)}</strong>
+        <small>${receipt.fiscalizationState === "ready" ? "TSE-signiert" : receipt.fiscalizationState === "testMode" ? "Testmodus-Beleg" : "Ohne TSE-Signatur gespeichert (Ausfall wird dokumentiert)"}</small>
+        ${url ? `<div class="bz-qr" id="bz-receipt-qr"></div><p class="bz-muted">Gast scannt den Code und bekommt die Rechnung aufs Handy.</p><a class="bz-link" href="${url}" target="_blank" rel="noopener">Beleg öffnen</a>` : `<p class="bz-muted">Die Rechnung findest du unter Berichte.</p>`}
+      </div>`,
+    footer: `<button class="primary" type="button" data-modal-action="close">Fertig</button>`
+  });
+  if (url) {
+    for (let i = 0; i < 20 && !window.QRCode?.toDataURL; i++) await new Promise((r) => setTimeout(r, 150));
+    const box = $("bz-receipt-qr");
+    if (box && window.QRCode?.toDataURL) {
+      const data = await window.QRCode.toDataURL(url, { margin: 1, width: 320, color: { dark: "#094038", light: "#ffffff" } });
+      box.innerHTML = `<img src="${data}" alt="QR-Code zum Beleg">`;
+    }
   }
 }
 
@@ -5633,6 +5903,13 @@ function handleModalClick(event) {
   if (action === "add-configured-cart") addConfiguredCart(id);
   if (action === "remove-cart") removeCart(id);
   if (action === "submit-order") submitOrder();
+  if (action === "pay") openPayment(id);
+  if (action === "pay-method") {
+    app.payMethodID = id;
+    if (target.dataset.table === "counter") openCounterCheckout(); else openPayment(target.dataset.table);
+  }
+  if (action === "submit-payment") submitPayment(id);
+  if (action === "submit-counter-payment") submitCounterPayment();
   if (action === "save-reservation") saveReservation();
   if (action === "cancel-reservation") changeReservationStatus(id, "Storniert");
   if (action === "save-product") saveProduct();
