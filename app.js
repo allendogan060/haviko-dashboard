@@ -1164,7 +1164,7 @@ function navigate(routeID, options = {}) {
 function render() {
   const route = routes.find((item) => item.id === app.route);
   document.title = `${route?.title || "Dashboard"} | Haviko`;
-  document.body.dataset.route = app.route;
+  document.body.dataset.bzRoute = app.route;
   $("page-title").textContent = route?.title || "Haviko";
   switch (app.route) {
     case "tables": renderTables(); break;
@@ -1613,77 +1613,103 @@ function upcomingReservationForTable(tableID, date = new Date()) {
     .sort((a, b) => dateFromSwift(a.time) - dateFromSwift(b.time))[0];
 }
 
+function bzTableDate() {
+  const d = app.tableDate ? new Date(app.tableDate) : new Date();
+  d.setHours(12, 0, 0, 0);
+  return d;
+}
+
 function renderTables() {
   const areas = [...new Set(app.data.tables.map((table) => table.area).filter(Boolean))];
   if (!areas.includes(app.tableArea)) app.tableArea = areas[0] || "";
-  const tables = app.data.tables.filter((table) => table.area === app.tableArea);
+  const date = bzTableDate();
+  const isToday = sameDay(swiftDate(date), localDateInput(new Date()));
+  const tables = app.data.tables
+    .filter((table) => table.area === app.tableArea && !table.isPlaceholder)
+    .map((table) => {
+      if (isToday) return table;
+      const reserved = upcomingReservationForTable(table.id, date);
+      return { ...table, guests: 0, status: reserved ? "reserviert" : "frei" };
+    });
   const viewMode = app.tableViewMode === "list" ? "list" : "grid";
+  const weekday = date.toLocaleDateString("de-DE", { weekday: "short" });
   $("view").innerHTML = `
-    <div class="page-tools">
-      <div><h2>Tischübersicht</h2><p>Belegung, Reservierungen und laufende Umsätze.</p></div>
-      <div class="tool-actions">
-        <div class="segmented" role="tablist" aria-label="Ansicht" style="min-width:180px;margin-bottom:0;">
-          <button class="${viewMode === "grid" ? "selected" : ""}" type="button" data-view-mode="grid">Plan</button>
-          <button class="${viewMode === "list" ? "selected" : ""}" type="button" data-view-mode="list">Liste</button>
+    <div class="bz-tables">
+      <div class="bz-tbar">
+        <button class="bz-circle" type="button" data-table-day="-1" aria-label="Vorheriger Tag">${bzIcon("chev", "flip")}</button>
+        <button class="bz-datepill" type="button" data-table-day="0" aria-label="Heute">
+          <small>${isToday ? `Heute · ${escapeHTML(weekday)}` : escapeHTML(weekday)}</small>
+          <strong>${escapeHTML(date.toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric" }))}</strong>
+        </button>
+        <button class="bz-circle" type="button" data-table-day="1" aria-label="Nächster Tag">${bzIcon("chev")}</button>
+        <span class="bz-spacer"></span>
+        <div class="bz-seg" role="tablist" aria-label="Ansicht">
+          <button class="${viewMode === "grid" ? "on" : ""}" type="button" data-view-mode="grid">${bzIcon("grid")}<span>Raster</span></button>
+          <button class="${viewMode === "list" ? "on" : ""}" type="button" data-view-mode="list">${bzIcon("menu")}<span>Liste</span></button>
         </div>
-        ${canManage() ? `<button class="secondary" type="button" data-action="add-table">+ Tisch</button>` : ""}
+        ${canManage() ? `<button class="bz-circle accent" type="button" data-action="add-table" aria-label="Tisch hinzufügen">${bzIcon("plus")}</button>` : ""}
       </div>
+      <div class="bz-areas">
+        ${areas.map((area) => `<button class="bz-area ${area === app.tableArea ? "on" : ""}" type="button" data-area="${escapeHTML(area)}">${escapeHTML(area)}</button>`).join("")}
+      </div>
+      ${tables.length ? (viewMode === "list" ? renderTableList(tables, date) : renderTableGrid(tables, date)) : emptyHTML(app.tableArea ? `Keine Tische in ${app.tableArea}` : "Noch keine Tische", canManage() ? "Lege über das Plus deinen ersten Tisch an." : "Die Restaurantleitung kann hier Tische anlegen.")}
     </div>
-    <div class="filter-row">
-      ${areas.map((area) => `<button class="filter-button ${area === app.tableArea ? "selected" : ""}" type="button" data-area="${escapeHTML(area)}">${escapeHTML(area)}</button>`).join("")}
-    </div>
-    ${tables.length ? (viewMode === "list" ? renderTableList(tables) : renderTableGrid(tables)) : emptyHTML("Noch keine Tische", canManage() ? "Lege deinen ersten Bereich und Tisch an." : "Die Restaurantleitung hat noch keine Tische angelegt.")}
   `;
 }
 
-function renderTableGrid(tables) {
-  return `<div class="table-grid">
+function bzTableReservation(table, date) {
+  const seated = table.status === "besetzt"
+    ? app.data.reservations.find((item) => item.tableID === table.id && item.status === "Platziert")
+    : null;
+  return seated || upcomingReservationForTable(table.id, date);
+}
+
+function bzSeatedSince(reservation) {
+  if (!reservation?.seatedAt) return "";
+  const minutes = Math.max(0, Math.round((Date.now() - dateFromSwift(reservation.seatedAt).getTime()) / 60000));
+  return minutes < 60 ? `seit ${minutes} Min.` : `seit ${Math.floor(minutes / 60)} Std. ${minutes % 60} Min.`;
+}
+
+function renderTableGrid(tables, date = new Date()) {
+  return `<div class="bz-tgrid">
     ${tables.map((table) => {
-      const reservation = upcomingReservationForTable(table.id);
-      const total = tableRunningTotal(table.id);
-      const seatedReservation = table.status === "besetzt"
-        ? app.data.reservations.find((item) => item.tableID === table.id && item.status === "Platziert")
-        : null;
-      const isFree = table.status === "frei";
+      const reservation = bzTableReservation(table, date);
+      const seated = reservation?.status === "Platziert";
+      const total = table.status === "besetzt" ? tableRunningTotal(table.id) : 0;
+      const tone = table.status === "besetzt" ? "occ" : table.status === "reserviert" ? "res" : table.status === "reinigen" ? "clean" : "free";
+      const name = table.number ? `${table.name} · ${table.number}` : table.name;
       return `
-        <button class="table-tile ${isFree ? "is-free" : ""}" type="button" data-table-id="${table.id}"
-          ${isFree ? "" : `style="--table-color:${tableStatusColor(table.status)};--status-color:${tableStatusColor(table.status)}"`}>
-          ${isFree ? "" : `<span class="status-dot"></span>`}
-          <div>
-            <h3>${escapeHTML(table.number ? `${table.name} · ${table.number}` : table.name)}</h3>
-            <p>${escapeHTML(table.area)} · ${escapeHTML(table.status)}</p>
-            ${reservation ? `<span class="badge orange">${escapeHTML(reservation.name)} · ${formatDate(reservation.time, { hour: "2-digit", minute: "2-digit" })}</span>` : ""}
-            ${seatedReservation?.moodFlag ? `<span class="badge">Stimmung: ${MOOD_LABELS[seatedReservation.moodFlag] || ""}</span>` : ""}
-          </div>
-          <div class="table-meta">
-            <strong>${table.guests ? `${table.guests}/${table.capacity} Gäste` : `bis ${table.capacity} Gäste`}</strong>
-            ${total ? `<span class="table-total">${formatCurrency(total)}</span>` : ""}
-          </div>
+        <button class="bz-ttile ${tone}" type="button" data-table-id="${table.id}">
+          <div class="bz-ttile-head"><strong>${escapeHTML(name)}</strong>${reservation?.notes ? `<span class="bz-note">${bzIcon("report")}</span>` : ""}</div>
+          ${reservation ? `
+            <span class="bz-tname ${seated ? "" : "orange"}">${escapeHTML(reservation.name)}</span>
+            <span class="bz-tmeta">${bzIcon(seated ? "team" : "calendar")}${Number(reservation.guests || 0)} Personen${seated ? "" : ` · ${formatDate(reservation.time, { hour: "2-digit", minute: "2-digit" })}`}</span>
+            ${seated && reservation.seatedAt ? `<span class="bz-tmeta">${bzIcon("clock")}${bzSeatedSince(reservation)}</span>` : ""}
+            ${seated && reservation.moodFlag ? `<span class="bz-tmeta">Stimmung: ${MOOD_LABELS[reservation.moodFlag] || ""}</span>` : ""}`
+          : table.guests > 0
+            ? `<span class="bz-tmeta strong">${bzIcon("team")}${table.guests} von ${Number(table.capacity || table.seats || 0)} sitzen</span>`
+            : `<span class="bz-tmeta">${bzIcon("team")}${table.status === "reinigen" ? "Wird gereinigt" : `${Number(table.capacity || table.seats || 0)} Plätze frei`}</span>`}
+          ${total ? `<span class="bz-ttotal">${formatCurrency(total)}</span>` : ""}
         </button>`;
     }).join("")}
   </div>`;
 }
 
-function renderTableList(tables) {
-  return `<section class="section table-section">
-    <table class="data-table">
-      <thead><tr><th>Tisch</th><th>Status</th><th>Gäste</th><th>Reservierung</th><th>Umsatz</th></tr></thead>
-      <tbody>
-        ${tables.map((table) => {
-          const reservation = upcomingReservationForTable(table.id);
-          const total = tableRunningTotal(table.id);
-          return `
-            <tr>
-              <td><button class="row-button" type="button" data-table-id="${table.id}">${escapeHTML(table.number ? `${table.name} · ${table.number}` : table.name)}</button></td>
-              <td><span class="badge" style="background:color-mix(in srgb, ${tableStatusColor(table.status)} 16%, white);color:${tableStatusColor(table.status)}">${escapeHTML(table.status)}</span></td>
-              <td>${table.guests ? `${table.guests}/${table.capacity}` : `bis ${table.capacity}`}</td>
-              <td>${reservation ? `${escapeHTML(reservation.name)} · ${formatDate(reservation.time, { hour: "2-digit", minute: "2-digit" })}` : "–"}</td>
-              <td>${total ? formatCurrency(total) : "–"}</td>
-            </tr>`;
-        }).join("")}
-      </tbody>
-    </table>
-  </section>`;
+function renderTableList(tables, date = new Date()) {
+  return `<div class="bz-list">
+    ${tables.map((table) => {
+      const reservation = bzTableReservation(table, date);
+      const total = table.status === "besetzt" ? tableRunningTotal(table.id) : 0;
+      const name = table.number ? `${table.name} · ${table.number}` : table.name;
+      return `
+        <button class="bz-lrow" type="button" data-table-id="${table.id}">
+          <span class="bz-licon" style="color:${tableStatusColor(table.status)}">${bzIcon("table")}</span>
+          <span class="bz-lcopy"><strong>${escapeHTML(name)}</strong><small>${table.guests ? `${table.guests}/${table.capacity} Gäste` : `bis ${table.capacity} Gäste`} · ${escapeHTML(table.area)}${reservation ? ` · ${escapeHTML(reservation.name)}` : ""}</small></span>
+          ${total ? `<span class="bz-ttotal">${formatCurrency(total)}</span>` : ""}
+          <span class="bz-lstatus" style="color:${tableStatusColor(table.status)}">${escapeHTML(table.status)}</span>
+        </button>`;
+    }).join("")}
+  </div>`;
 }
 
 function ticketColor(status) {
@@ -3952,7 +3978,15 @@ function useCurrentBusinessLocation() {
   );
 }
 
+document.addEventListener("input", (event) => {
+  if (event.target?.id !== "order-search") return;
+  app.orderSearch = event.target.value;
+  const list = $("order-products");
+  if (list) list.innerHTML = bzOrderProducts();
+});
+
 function openModal({ eyebrow = "Haviko", title, body, footer = "" }) {
+  $("modal").classList.remove("bz-order-modal");
   $("modal-eyebrow").textContent = eyebrow;
   $("modal-title").textContent = title;
   $("modal-body").innerHTML = body;
@@ -3961,6 +3995,7 @@ function openModal({ eyebrow = "Haviko", title, body, footer = "" }) {
 }
 
 function closeModal() {
+  $("modal").classList.remove("bz-order-modal");
   $("modal").close();
 }
 
@@ -4108,46 +4143,97 @@ function openOrder(tableID) {
   if (!table) return;
   app.orderTableID = tableID;
   app.orderCart = [];
+  app.orderSearch = "";
   renderOrderModal(table);
+}
+
+function bzOrderProducts() {
+  const query = String(app.orderSearch || "").trim().toLowerCase();
+  const products = app.data.products
+    .filter((product) => product.isAvailable !== false)
+    .filter((product) => !app.orderCategory || product.category === app.orderCategory)
+    .filter((product) => !query || String(product.name).toLowerCase().includes(query))
+    .sort((a, b) => (Number(a.sortOrder || 0) - Number(b.sortOrder || 0)) || String(a.name).localeCompare(String(b.name), "de"));
+  if (!products.length) {
+    return emptyHTML(query ? "Kein Produkt gefunden" : "Keine Produkte in dieser Kategorie", app.data.products.length ? "Ändere Kategorie oder Suchbegriff." : "Die Restaurantleitung kann im Produktbereich die ersten Artikel anlegen.");
+  }
+  const qty = {};
+  app.orderCart.forEach((item) => { qty[item.productID] = (qty[item.productID] || 0) + Number(item.quantity); });
+  const grid = app.orderMode === "grid";
+  return `<div class="${grid ? "bz-pgrid" : "bz-plist"}">${products.map((product) => {
+    const color = itemColor(product.colorName || app.data.categoryColors?.[product.category]);
+    const badge = qty[product.id] ? `<span class="bz-qty">${qty[product.id]}</span>` : "";
+    const icon = `<span class="bz-picon">${bzIcon(product.station === "Bar" || /getränk|drink/i.test(product.category) ? "tray" : "menu")}</span>`;
+    return grid
+      ? `<button class="bz-pcard" type="button" data-modal-action="add-cart" data-id="${product.id}" style="--pc:${color}">
+          <span class="bz-prow">${icon}${badge}</span>
+          <strong>${escapeHTML(product.name)}</strong>
+          <span class="bz-pprice">${formatCurrency(product.price)}</span>
+        </button>`
+      : `<button class="bz-pline" type="button" data-modal-action="add-cart" data-id="${product.id}" style="--pc:${color}">
+          ${icon}
+          <span class="bz-lcopy"><strong>${escapeHTML(product.name)}</strong><small>${escapeHTML(product.category || "")}${product.station ? ` · ${escapeHTML(product.station)}` : ""}</small></span>
+          ${badge}
+          <span class="bz-pprice">${formatCurrency(product.price)}</span>
+          <span class="bz-padd">${bzIcon("plus")}</span>
+        </button>`;
+  }).join("")}</div>`;
 }
 
 function renderOrderModal(table) {
   const categories = app.data.categories.filter((category) =>
     app.data.products.some((product) => product.category === category)
   );
+  if (app.orderCategory && !categories.includes(app.orderCategory)) app.orderCategory = "";
   const cashDay = activeCashDay();
-  const cartTotal = app.orderCart.reduce(
-    (sum, item) => sum + Number(item.price) * Number(item.quantity),
-    0
-  );
+  const cartTotal = app.orderCart.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0);
+  const counts = {};
+  (app.data.tickets || []).forEach((ticket) => (ticket.lineItems || []).forEach((item) => {
+    if (item.productID) counts[item.productID] = (counts[item.productID] || 0) + Number(item.quantity || 1);
+  }));
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1])
+    .map(([id]) => app.data.products.find((product) => product.id === id && product.isAvailable !== false))
+    .filter(Boolean).slice(0, 6);
+  const name = table.number ? `${table.name} ${table.number}` : table.name;
   openModal({
     eyebrow: table.area,
-    title: `Bestellung · ${table.number ? `${table.name} ${table.number}` : table.name}`,
+    title: name,
     body: `
-      ${app.data.products.length ? categories.map((category) => `
-        <div class="review-block">
-          <h3>${escapeHTML(category)}</h3>
-          <div class="product-grid">
-            ${app.data.products.filter((product) => product.category === category && product.isAvailable).map((product) => `
-              <button class="product-card" type="button" data-modal-action="add-cart" data-id="${product.id}" style="--product-color:${itemColor(product.colorName)}">
-                <strong>${escapeHTML(product.name)}</strong><span>${formatCurrency(product.price)}</span>
-              </button>`).join("")}
-          </div>
-        </div>`).join("") : emptyHTML("Keine Produkte", "Die Restaurantleitung muss zuerst Produkte anlegen.")}
-      <div class="section">
-        <header class="section-header"><h3>Auswahl</h3><strong>${formatCurrency(cartTotal)}</strong></header>
-        <div class="section-body compact-list">
-          ${app.orderCart.length ? app.orderCart.map((item) => `
-            <div class="compact-row"><span class="activity-icon">${item.quantity}</span><div class="activity-copy"><strong>${escapeHTML(item.name)}</strong><span>${formatCurrency(item.price)} je Position</span></div><button class="row-button" type="button" data-modal-action="remove-cart" data-id="${item.productID}">−</button></div>`).join("") : `<p class="field-hint">Tippe auf Produkte, um sie hinzuzufügen.</p>`}
+      <div class="bz-order">
+        <div class="bz-order-top">
+          <label class="bz-search">${bzIcon("search")}<input id="order-search" type="search" placeholder="Produkt suchen" value="${escapeHTML(app.orderSearch || "")}" autocomplete="off"></label>
+          <button class="bz-cartpill" type="button" data-modal-action="submit-order" ${app.orderCart.length && cashDay ? "" : "disabled"}>${bzIcon("tray")}<span>${formatCurrency(cartTotal)}</span></button>
         </div>
-      </div>
-      ${cashDay ? "" : `<div class="inline-alert"><strong>Betriebstag geschlossen</strong><span>Öffne den Tag in den Einstellungen, bevor du bonierst.</span></div>`}
-      ${cashDay && !sameDay(cashDay.businessDate) ? `<div class="inline-alert"><strong>Vortag noch offen</strong><span>Diese Bestellung wird dem Betriebstag ${escapeHTML(formatDate(cashDay.businessDate, { dateStyle: "medium" }))} zugeordnet.</span></div>` : ""}`,
+        ${top.length && !app.orderCategory && !app.orderSearch ? `
+          <div class="bz-chips"><span class="bz-chiplabel">${bzIcon("flame")}Beliebt</span>
+            ${top.map((product) => `<button class="bz-chip" type="button" data-modal-action="add-cart" data-id="${product.id}">${escapeHTML(product.name)}${bzIcon("plus")}</button>`).join("")}
+          </div>` : ""}
+        <div class="bz-chips">
+          ${categories.map((category) => {
+            const color = itemColor(app.data.categoryColors?.[category] || "blue");
+            return `<button class="bz-cat ${app.orderCategory === category ? "on" : ""}" type="button" data-modal-action="order-cat" data-id="${escapeHTML(category)}" style="--cc:${color}"><i></i>${escapeHTML(category)}</button>`;
+          }).join("")}
+        </div>
+        <div class="bz-seg wide">
+          <button class="${app.orderMode === "grid" ? "" : "on"}" type="button" data-modal-action="order-mode" data-id="list">${bzIcon("menu")}<span>Liste</span></button>
+          <button class="${app.orderMode === "grid" ? "on" : ""}" type="button" data-modal-action="order-mode" data-id="grid">${bzIcon("grid")}<span>Kacheln</span></button>
+        </div>
+        <div id="order-products">${bzOrderProducts()}</div>
+        ${table.status !== "besetzt" ? `<div class="inline-alert"><strong>Gäste zuerst platzieren</strong><span>Platziere Gäste am Tisch, bevor du bonierst.</span></div>` : ""}
+        ${cashDay ? "" : `<div class="inline-alert"><strong>Betriebstag geschlossen</strong><span>Öffne den Tag in den Einstellungen, bevor du bonierst.</span></div>`}
+        ${cashDay && !sameDay(cashDay.businessDate) ? `<div class="inline-alert"><strong>Vortag noch offen</strong><span>Diese Bestellung wird dem Betriebstag ${escapeHTML(formatDate(cashDay.businessDate, { dateStyle: "medium" }))} zugeordnet.</span></div>` : ""}
+        <div class="bz-bon">
+          <small>Laufender Bon</small>
+          ${app.orderCart.length ? app.orderCart.map((item) => `
+            <div class="bz-bonrow"><span>${item.quantity}× ${escapeHTML(item.name)}${item.extras?.length ? `<small> · ${escapeHTML(item.extras.join(", "))}</small>` : ""}</span><strong>${formatCurrency(Number(item.price) * Number(item.quantity))}</strong><button class="bz-minus" type="button" data-modal-action="remove-cart" data-id="${item.productID}" aria-label="Eins entfernen">−</button></div>`).join("") : `<span class="bz-muted">Noch leer</span>`}
+        </div>
+      </div>`,
     footer: `
       <button class="secondary" type="button" data-modal-action="close">Abbrechen</button>
-      <button class="primary" type="button" data-modal-action="submit-order" ${app.orderCart.length && cashDay ? "" : "disabled"}>Bonieren · ${formatCurrency(cartTotal)}</button>
+      <button class="primary bz-green" type="button" data-modal-action="submit-order" ${app.orderCart.length && cashDay && table.status === "besetzt" ? "" : "disabled"}>Bonieren · ${formatCurrency(cartTotal)}</button>
     `
   });
+  $("modal").classList.add("bz-order-modal");
 }
 
 function addCart(productID) {
@@ -5444,6 +5530,14 @@ function handleViewClick(event) {
     renderTables();
     return;
   }
+  const tableDay = event.target.closest("[data-table-day]")?.dataset.tableDay;
+  if (tableDay !== undefined) {
+    const next = bzTableDate();
+    if (Number(tableDay) === 0) app.tableDate = null;
+    else { next.setDate(next.getDate() + Number(tableDay)); app.tableDate = next.toISOString(); }
+    renderTables();
+    return;
+  }
   const viewMode = event.target.closest("[data-view-mode]")?.dataset.viewMode;
   if (viewMode) {
     app.tableViewMode = viewMode;
@@ -5530,6 +5624,12 @@ function handleModalClick(event) {
   if (action === "end-visit") setTableStatus(id, "reinigen", 0);
   if (action === "cleaned") setTableStatus(id, "frei", 0);
   if (action === "add-cart") addCart(id);
+  if (action === "order-cat" || action === "order-mode") {
+    if (action === "order-cat") app.orderCategory = app.orderCategory === id ? "" : id;
+    else app.orderMode = id;
+    const orderTable = app.data.tables.find((item) => item.id === app.orderTableID);
+    if (orderTable) renderOrderModal(orderTable);
+  }
   if (action === "add-configured-cart") addConfiguredCart(id);
   if (action === "remove-cart") removeCart(id);
   if (action === "submit-order") submitOrder();
