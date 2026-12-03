@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d4a3c">
+  <meta name="theme-color" content="#094038">
   <meta name="application-name" content="Haviko">
   <meta name="apple-mobile-web-app-title" content="Haviko">
   <meta name="apple-itunes-app" content="app-id=6794772408, app-argument=https://dashboard.haviko.de/">
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
   <title>Haviko Dashboard</title>
-  <meta name="theme-color" content="#00866a">
+  <meta name="theme-color" content="#094038">
   <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=8">
   <link rel="icon" type="image/png" sizes="48x48" href="/assets/favicon-48.png?v=8">
   <link rel="icon" type="image/png" sizes="192x192" href="/assets/haviko-icon-192.png?v=8">
@@ -18,6 +18,7 @@
   <link rel="manifest" href="./site.webmanifest?v=7">
   <link rel="stylesheet" href="./styles.css?v=8">
   <script src="./access.js?v=2"></script>
+  <link rel="stylesheet" href="/haviko-app.css?v=1">
 </head>
 <body class="is-booting">
   <div id="haviko-dev-banner" style="display:none;position:sticky;top:0;z-index:9999;align-items:center;justify-content:center;gap:10px;padding:10px 16px;background:#ffd54a;color:#5a4300;font:800 13px/1.3 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;text-align:center;">
@@ -57,7 +58,7 @@
   </section>
 
   <section class="development-gate hidden" id="maintenance-shell" aria-label="Wartungsarbeiten">
-    <div class="gate-brand"><img class="brand-mark" src="/assets/haviko-app-icon.png" alt=""><strong>Haviko</strong></div>
+    <div class="gate-brand"><img class="brand-mark" src="/assets/haviko-app-icon.png" alt=""><strong>Haviko<span class="hv-capsule">Business</span></strong></div>
     <p class="eyebrow">Wartungsarbeiten</p>
     <h1>Kurz nicht verfügbar</h1>
     <p id="maintenance-message">Haviko führt gerade Wartungsarbeiten durch. Bitte versuche es in Kürze erneut.</p>
@@ -65,7 +66,7 @@
 
   <main class="auth-shell hidden" id="auth-shell">
     <section class="auth-brand">
-      <div class="brand-lockup"><img class="brand-mark large" src="/assets/haviko-app-icon.png" alt=""><span>Haviko</span></div>
+      <div class="brand-lockup"><img class="brand-mark large" src="/assets/haviko-app-icon.png" alt=""><span>Haviko<span class="hv-capsule light">Business</span></span></div>
       <div>
         <p class="eyebrow">Haviko Verwaltung</p>
         <h1>Restaurantbetrieb</h1>
