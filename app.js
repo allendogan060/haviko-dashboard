@@ -2298,22 +2298,49 @@ function statusBadge(status) {
 }
 
 function renderProducts() {
-  const categories = ["Alle", ...new Set(app.data.categories)];
+  const query = String(app.productSearch || "").trim().toLowerCase();
+  if (app.productCategory && !app.data.categories.includes(app.productCategory)) app.productCategory = "";
+  const filtered = app.data.products
+    .filter((product) => !app.productCategory || product.category === app.productCategory)
+    .filter((product) => !query || String(product.name).toLowerCase().includes(query));
+  const chip = (category, title, color) => `<button class="bz-cat ${app.productCategory === category ? "on" : ""}" type="button" data-product-cat="${escapeHTML(category)}" style="--cc:${color}"><i></i>${escapeHTML(title)}</button>`;
+  const sections = app.data.categories.map((category) => {
+    const items = filtered.filter((product) => product.category === category)
+      .sort((a, b) => (Number(a.sortOrder || 0) - Number(b.sortOrder || 0)) || String(a.name).localeCompare(String(b.name), "de"));
+    if (!items.length) return "";
+    return `<div class="bz-group"><h4>${escapeHTML(category)}</h4><div class="bz-list">${items.map((product) => {
+      const color = itemColor(product.colorName || app.data.categoryColors?.[product.category]);
+      const issue = productRoutingIssue(product);
+      const available = product.isAvailable !== false;
+      return `
+        <div class="bz-lrow bz-prodrow ${available ? "" : "soldout"}">
+          <button class="bz-prodmain" type="button" data-product-id="${product.id}">
+            <span class="bz-picon" style="--pc:${color}">${bzIcon(/getränk|drink|bar/i.test(product.category + product.station) ? "tray" : "menu")}</span>
+            <span class="bz-lcopy"><strong>${escapeHTML(product.name)}</strong>${available ? "" : `<em class="red">AUSVERKAUFT</em>`}<small>${escapeHTML(product.station || "")} · ${Number(product.taxRate || 0)} % MwSt.</small>${issue ? `<em class="orange">${escapeHTML(issue)}</em>` : ""}${product.allergens?.length ? `<small>Allergene: ${escapeHTML(product.allergens.join(", "))}</small>` : ""}</span>
+            <b class="bz-pprice">${formatCurrency(product.price)}</b>
+          </button>
+          ${canManage() ? `<button class="bz-chip ${available ? "" : "on"}" type="button" data-product-toggle="${product.id}">${available ? "Ausverkauft" : "Verfügbar"}</button>` : ""}
+        </div>`;
+    }).join("")}</div></div>`;
+  }).join("");
   $("view").innerHTML = `
-    <div class="page-tools">
-      <div><h2>Produkte</h2><p>Preise, Steuern, Kategorien und Stationen.</p></div>
-      <div class="row-actions"><button class="secondary" type="button" data-action="manage-categories">Kategorien</button><button class="primary" type="button" data-action="add-product">+ Produkt</button></div>
-    </div>
-    <div class="filter-row">${categories.map((category, index) => `<span class="badge ${index === 0 ? "green" : ""}">${escapeHTML(category)}</span>`).join("")}</div>
-    ${app.data.products.length ? `<div class="product-grid">
-      ${app.data.products.map((product) => `
-        <article class="product-card" style="--product-color:${itemColor(product.colorName)}">
-          <header><div><h3>${escapeHTML(product.name)}</h3><p>${escapeHTML(product.category)} · ${escapeHTML(product.station)}</p>${productRoutingIssue(product) ? `<span class="routing-warning">Hinweis: ${escapeHTML(productRoutingIssue(product))}</span>` : ""}</div>${product.isAvailable ? `<span class="badge green">Aktiv</span>` : `<span class="badge red">Pausiert</span>`}</header>
-          <strong>${formatCurrency(product.price)}</strong>
-          <footer><span class="badge">${Number(product.taxRate || 0)} % MwSt.</span><button class="row-button" type="button" data-product-id="${product.id}">Bearbeiten</button></footer>
-        </article>`).join("")}
-    </div>` : emptyHTML("Noch keine Produkte", "Erstelle Speisen und Getränke mit Preis, Steuer und Zielstation.")}
-  `;
+    <div class="bz-res">
+      <div class="bz-tbar">
+        <label class="bz-search">${bzIcon("search")}<input id="product-search" type="search" placeholder="Produkt suchen" value="${escapeHTML(app.productSearch || "")}" autocomplete="off"></label>
+        <button class="bz-circle" type="button" data-action="manage-categories" aria-label="Kategorien">${bzIcon("grid")}</button>
+        <button class="bz-circle accent" type="button" data-action="add-product" aria-label="Produkt erstellen">${bzIcon("plus")}</button>
+      </div>
+      ${app.data.categories.length ? `<div class="bz-chips">${chip("", "Alle", "#09735c")}${app.data.categories.map((category) => chip(category, category, itemColor(app.data.categoryColors?.[category] || "blue"))).join("")}</div>` : ""}
+      ${filtered.length ? sections : emptyHTML(app.data.products.length ? "Keine passenden Produkte" : "Noch keine Produkte", app.data.products.length ? "Wechsle die Kategorie oder ändere den Suchbegriff." : "Lege dein erstes Produkt über das Plus an.")}
+    </div>`;
+}
+
+async function toggleProductAvailability(productID) {
+  const products = structuredClone(app.data.products);
+  const product = products.find((item) => item.id === productID);
+  if (!product) return;
+  product.isAvailable = product.isAvailable === false;
+  await savePatch({ products }, product.isAvailable ? `${product.name} ist wieder verfügbar.` : `${product.name} ist ausverkauft.`);
 }
 
 function openCategoryManager() {
@@ -2394,84 +2421,39 @@ function renderTeam() {
     seenNames.add(key);
     return true;
   });
-  const viewMode = app.teamViewMode === "list" ? "list" : "grid";
+  const roles = [...new Set(visibleTeam.map((member) => member.role || "Team"))];
   $("view").innerHTML = `
-    <div class="page-tools">
-      <div><h2>Team & Geräte</h2><p>Persönliche Zugänge und fest zugewiesene Betriebsgeräte getrennt verwalten.</p></div>
-      <div class="tool-actions">
-        <div class="segmented" role="tablist" aria-label="Ansicht" style="min-width:180px;margin-bottom:0;">
-          <button class="${viewMode === "grid" ? "selected" : ""}" type="button" data-team-view-mode="grid">Kacheln</button>
-          <button class="${viewMode === "list" ? "selected" : ""}" type="button" data-team-view-mode="list">Liste</button>
-        </div>
-        <button class="secondary" type="button" data-action="add-device">Gerät hinzufügen</button>
-        <button class="primary" type="button" data-action="add-member">Mitarbeiter hinzufügen</button>
+    <div class="bz-res">
+      <div class="bz-tbar">
+        <div class="bz-daysum mini"><div><b>${bzIcon("team")}${visibleTeam.filter((m) => m.isActive !== false).length}</b><small>Aktiv</small></div><div><b>${bzIcon("box")}${app.data.devices.length}</b><small>Geräte</small></div></div>
+        <span class="bz-spacer"></span>
+        <button class="bz-chip" type="button" data-action="add-device">${bzIcon("box")}Gerät</button>
+        <button class="bz-circle accent" type="button" data-action="add-member" aria-label="Mitarbeiter hinzufügen">${bzIcon("plus")}</button>
       </div>
-    </div>
-    <section class="section table-section">
-      <div class="section-heading"><div><p class="eyebrow">Persönliche Zugänge</p><h3>Mitarbeiter</h3></div></div>
-      ${viewMode === "list" ? renderMemberList(visibleTeam) : renderMemberGrid(visibleTeam)}
-    </section>
-    <section class="section table-section">
-      <div class="section-heading"><div><p class="eyebrow">Festes Gerät</p><h3>Geräte</h3><p>Der Gerätename ist zugleich der eindeutige Anmeldename.</p></div></div>
-      ${app.data.devices.length ? `
-        <table class="data-table">
-          <thead><tr><th>Name und Anmeldung</th><th>Typ</th><th>Station</th><th></th></tr></thead>
-          <tbody>
-            ${app.data.devices.map((device) => {
-              const station = app.data.stations.find((item) => item.id === device.stationID);
-              return `<tr>
-                <td><strong>${escapeHTML(device.name)}</strong><br><span class="muted">${escapeHTML(device.loginName || device.name)}</span></td>
-                <td>${statusBadge(device.kind === "Küchenanzeige" ? "Digitales Stationsdisplay" : "Kasse")}</td>
-                <td>${escapeHTML(station?.name || "–")}</td>
-                <td><button class="row-button" type="button" data-device-id="${device.id}">Bearbeiten</button></td>
-              </tr>`;
-            }).join("")}
-          </tbody>
-        </table>
-      ` : `<div class="empty-inline"><strong>Noch keine Gerätezugänge</strong><span>Lege eine Kasse oder ein digitales Stationsdisplay an.</span></div>`}
-    </section>
-  `;
-}
-
-function renderMemberGrid(members) {
-  if (!members.length) return emptyHTML("Noch keine Mitarbeiter", "Lege dein erstes Teammitglied über den Button oben an.");
-  return `<div class="member-grid">
-    ${members.map((member) => {
-      const isActive = member.isActive !== false;
-      const color = roleColor(member.role);
-      return `
-        <button class="member-card${isActive ? "" : " is-disabled"}" type="button" data-member-id="${member.id}">
-          <div class="member-card-top" style="background:${color}">
-            <span class="member-card-mail" title="${member.phone ? escapeHTML(member.phone) : "Keine Telefonnummer"}">☏</span>
-            ${!isActive ? `<span class="member-card-flag" title="Deaktiviert">⏸</span>` : ""}
-          </div>
-          <div class="member-avatar" style="border-color:${color}">${memberInitials(member.name)}</div>
-          <strong class="member-card-name">${escapeHTML(member.name)}</strong>
-          <span class="badge" style="background:color-mix(in srgb, ${color} 16%, white);color:${color}">${escapeHTML(member.role)}</span>
-        </button>`;
-    }).join("")}
-  </div>`;
-}
-
-function renderMemberList(members) {
-  return `<table class="data-table">
-    <thead><tr><th>Name und Anmeldung</th><th>Rolle</th><th>Status</th><th>Telefon</th><th></th></tr></thead>
-    <tbody>
-      ${members.map((member) => {
-        // Optional-safe wie im iOS-Model: fehlt das Feld (ältere
-        // Daten), gilt das Konto als aktiv.
-        const isActive = member.isActive !== false;
-        return `
-        <tr${isActive ? "" : ' class="is-disabled"'}>
-          <td><strong>${escapeHTML(member.name)}</strong></td>
-          <td>${statusBadge(member.role)}</td>
-          <td>${statusBadge(isActive ? "Aktiv" : "Deaktiviert")}</td>
-          <td>${escapeHTML(member.phone || "–")}</td>
-          <td><div class="row-actions"><button class="row-button" type="button" data-member-id="${member.id}">Bearbeiten</button></div></td>
-        </tr>`;
-      }).join("")}
-    </tbody>
-  </table>`;
+      ${visibleTeam.length ? roles.map((role) => {
+        const members = visibleTeam.filter((member) => (member.role || "Team") === role);
+        const color = roleColor(role);
+        return `<div class="bz-group"><h4 style="color:${color}">${escapeHTML(role)} · ${members.length}</h4><div class="bz-list">${members.map((member) => {
+          const isActive = member.isActive !== false;
+          return `<button class="bz-lrow ${isActive ? "" : "soldout"}" type="button" data-member-id="${member.id}">
+            <span class="bz-avatar" style="--rc:${color}">${memberInitials(member.name)}</span>
+            <span class="bz-lcopy"><strong>${escapeHTML(member.name)}</strong><small>${escapeHTML(member.phone || member.email || "Keine Kontaktdaten")}</small>${isActive ? "" : `<em class="red">Deaktiviert</em>`}</span>
+            ${member.id === app.data.currentMemberID ? `<span class="bz-tag">Du</span>` : ""}
+            ${bzIcon("chev", "chev")}
+          </button>`;
+        }).join("")}</div></div>`;
+      }).join("") : emptyHTML("Noch keine Mitarbeiter", "Lege dein erstes Teammitglied über das Plus an.")}
+      <div class="bz-group"><h4>Geräte · ${app.data.devices.length}</h4>
+        ${app.data.devices.length ? `<div class="bz-list">${app.data.devices.map((device) => {
+          const station = app.data.stations.find((item) => item.id === device.stationID);
+          return `<button class="bz-lrow" type="button" data-device-id="${device.id}">
+            <span class="bz-ricon" style="--rc:#2878c7">${bzIcon(device.kind === "Küchenanzeige" ? "flame" : "card")}</span>
+            <span class="bz-lcopy"><strong>${escapeHTML(device.name)}</strong><small>${device.kind === "Küchenanzeige" ? "Stationsdisplay" : "Kasse"}${station ? ` · ${escapeHTML(station.name)}` : ""} · Anmeldung: ${escapeHTML(device.loginName || device.name)}</small></span>
+            ${bzIcon("chev", "chev")}
+          </button>`;
+        }).join("")}</div>` : `<p class="bz-muted">Noch keine Gerätezugänge. Lege eine Kasse oder ein Stationsdisplay an.</p>`}
+      </div>
+    </div>`;
 }
 
 function staffingSuggestions() {
@@ -4089,6 +4071,14 @@ function useCurrentBusinessLocation() {
 }
 
 document.addEventListener("input", (event) => {
+  if (event.target?.id === "product-search") {
+    app.productSearch = event.target.value;
+    const pos = event.target.selectionStart;
+    renderProducts();
+    const input = $("product-search");
+    if (input) { input.focus(); input.setSelectionRange(pos, pos); }
+    return;
+  }
   if (event.target?.id !== "order-search") return;
   app.orderSearch = event.target.value;
   const list = $("order-products");
@@ -5883,6 +5873,10 @@ function handleViewClick(event) {
     renderTables();
     return;
   }
+  const productCat = event.target.closest("[data-product-cat]");
+  if (productCat) { app.productCategory = productCat.dataset.productCat; renderProducts(); return; }
+  const productToggle = event.target.closest("[data-product-toggle]")?.dataset.productToggle;
+  if (productToggle) return toggleProductAvailability(productToggle);
   const resDay = event.target.closest("[data-res-day]")?.dataset.resDay;
   if (resDay !== undefined) {
     const d = new Date(`${app.reservationDate}T12:00:00`);

@@ -254,7 +254,7 @@ body[data-bz-route="overview"] .view { padding: 0 !important; width: 100%; max-w
 .bz-order { display: grid; gap: 12px; }
 .bz-order-top { display: flex; gap: 8px; align-items: center; }
 .bz-search { flex: 1; display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--bz-line); border-radius: 14px; padding: 0 12px; color: var(--bz-muted); }
-#modal .bz-search input, .bz-search input { border: 0 !important; box-shadow: none !important; min-height: 42px !important; flex: 1; background: transparent !important; outline: none; padding: 0 !important; }
+#modal .bz-search input, #view .bz-search input, .bz-search input { border: 0 !important; box-shadow: none !important; min-height: 42px !important; flex: 1; background: transparent !important; outline: none; padding: 0 !important; }
 .bz-cartpill { border: 0; background: #2a9a4a; color: #fff; border-radius: 999px; height: 40px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font: 800 14px var(--bz-rounded); cursor: pointer; }
 .bz-cartpill:disabled { opacity: .45; }
 .bz-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; align-items: center; }
@@ -383,3 +383,17 @@ body[data-bz-route="overview"] .view { padding: 0 !important; width: 100%; max-w
 .workspace-header-title > div { min-width: 0; overflow: hidden; }
 .workspace-header h1 { font-family: var(--bz-rounded); font-weight: 850; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: clamp(22px, 2.4vw, 30px) !important; }
 .workspace-header .header-actions { flex: none; }
+
+/* ---------- Produkte & Team ---------- */
+.bz-tbar .bz-search { min-height: 42px; }
+.bz-prodrow { cursor: default; padding: 8px 12px 8px 8px; }
+.bz-prodmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border: 0; background: transparent; text-align: left; cursor: pointer; padding: 4px; font-family: var(--bz-rounded); color: var(--bz-ink); }
+.bz-prodmain .bz-picon { width: 42px; height: 42px; }
+.bz-prodrow.soldout .bz-lcopy strong { text-decoration: line-through; color: var(--bz-muted); }
+.bz-lrow.soldout { opacity: .75; }
+.bz-lcopy em.red { color: #c83d4d; font-size: 11px; font-weight: 800; }
+.bz-lcopy em.orange { color: #e0701f; font-size: 11.5px; }
+.bz-chip.on { background: var(--bz-action); color: #fff; }
+.bz-avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; font: 800 14px var(--bz-rounded); color: var(--rc); background: color-mix(in srgb, var(--rc) 14%, white); border: 2px solid color-mix(in srgb, var(--rc) 40%, white); }
+.bz-tag { font: 700 11px var(--bz-rounded); background: #e3efeb; color: var(--bz-action); padding: 3px 8px; border-radius: 999px; }
+.bz-daysum.mini { grid-template-columns: repeat(2, 1fr); min-width: 190px; padding: 6px 0; }
