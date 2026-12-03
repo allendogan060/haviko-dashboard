@@ -12,9 +12,9 @@ const WEB_MUTATION_QUEUE_KEY = "haviko-web-mutation-queue";
 const SHARED_SESSION_COOKIE = "haviko_web_session";
 const SHARED_RESTAURANT_COOKIE = "haviko_web_restaurant";
 const LOGIN_URL = "https://login.haviko.de/";
-const DASHBOARD_URL = "https://dashboard.haviko.de/";
+const DASHBOARD_URL = "https://business.haviko.de/";
 const IS_LOGIN_HOST = window.location.hostname === "login.haviko.de";
-const IS_DASHBOARD_HOST = window.location.hostname === "dashboard.haviko.de";
+const IS_DASHBOARD_HOST = ["business.haviko.de", "dashboard.haviko.de"].includes(window.location.hostname);
 const SWIFT_REFERENCE_SECONDS = 978307200;
 const FALLBACK_ROUTE = new URLSearchParams(window.location.search).get("__route");
 if (FALLBACK_ROUTE?.startsWith("/") && !FALLBACK_ROUTE.startsWith("//")) {
@@ -3653,7 +3653,7 @@ function settingsAboutTab() {
     <section class="section">
       <header class="section-header"><h2>Über Haviko</h2></header>
       <div class="section-body compact-list">
-        ${settingStatus("Dashboard", "dashboard.haviko.de", true)}
+        ${settingStatus("Dashboard", "business.haviko.de", true)}
         ${settingStatus("Restaurant", app.data.restaurantName || app.workspace?.restaurantName || "–", true)}
         ${settingStatus("Rolle", roleTitles[app.workspace?.role] || app.workspace?.role || "–", true)}
         ${settingStatus("Haviko+", havikoPlusStatusTitle(), hasHavikoPlusAccess())}
