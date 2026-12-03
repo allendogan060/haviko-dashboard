@@ -318,3 +318,68 @@ body[data-bz-route="overview"] .view { padding: 0 !important; width: 100%; max-w
 .bz-qr { background: #fff; border-radius: 18px; padding: 10px; border: 1px solid var(--bz-line); min-width: 220px; min-height: 220px; display: grid; place-items: center; }
 .bz-qr img { width: 220px; height: 220px; }
 .bz-link { color: var(--bz-action); font-weight: 700; }
+
+/* ---------- Bestellungen (wie ServiceOrdersFeature) ---------- */
+.bz-orders { display: grid; gap: 14px; max-width: 860px; }
+.bz-hint { display: flex; gap: 8px; align-items: center; background: #fff0e8; color: #b5541e; border-radius: 16px; padding: 12px 14px; font: 700 14px var(--bz-rounded); }
+.bz-hint .bz-i { width: 18px; height: 18px; }
+.bz-ocard { position: relative; background: #fff; border-radius: 22px; padding: 16px 16px 16px 20px; display: grid; gap: 12px; overflow: hidden; font-family: var(--bz-rounded); }
+.bz-ocard::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: #ef7b45; }
+.bz-ocard.ready::before { background: #2a9a4a; } .bz-ocard.delivered::before { background: #b9c0bd; }
+.bz-ocard header { display: flex; justify-content: space-between; gap: 12px; }
+.bz-ocard h3 { margin: 0; font-size: 20px; font-weight: 850; }
+.bz-ocard header small { display: inline-flex; gap: 4px; align-items: center; color: var(--bz-muted); font-size: 12.5px; }
+.bz-ocard header small .bz-i { width: 13px; height: 13px; }
+.bz-ostate { display: grid; justify-items: end; gap: 4px; }
+.bz-ostate code { font-size: 12px; font-weight: 700; color: var(--bz-ink); }
+.bz-ostate span { display: inline-flex; gap: 4px; align-items: center; font-size: 12.5px; font-weight: 700; color: #ef7b45; }
+.bz-ocard.ready .bz-ostate span { color: #2a9a4a; } .bz-ocard.delivered .bz-ostate span { color: var(--bz-muted); }
+.bz-ostate .bz-i { width: 14px; height: 14px; }
+.bz-oflags { display: flex; gap: 10px; font-size: 11px; font-weight: 800; color: #ef7b45; letter-spacing: .04em; } .bz-oflags .red { color: #c83d4d; }
+.bz-orow { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--bz-line); }
+.bz-orow:first-of-type { border-top: 0; padding-top: 0; }
+.bz-orow-head { display: flex; justify-content: space-between; align-items: center; }
+.bz-orow-head strong { font-size: 15px; } .bz-orow-head strong.green { color: #2a9a4a; }
+.bz-orow-head span { display: inline-flex; gap: 4px; align-items: center; color: var(--bz-muted); font-size: 12.5px; font-weight: 700; }
+.bz-orow-head span.late { color: #c83d4d; } .bz-orow-head .bz-i { width: 14px; height: 14px; }
+.bz-orow ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.bz-orow li { display: flex; gap: 8px; align-items: flex-start; font-size: 14.5px; }
+.bz-orow li .bz-i { width: 16px; height: 16px; color: var(--bz-muted); flex: none; margin-top: 2px; }
+.bz-orow li.done .bz-i { color: #2a9a4a; }
+.bz-orow li small { display: block; color: var(--bz-muted); font-size: 12px; }
+.bz-orow-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.bz-orow-foot > span { display: inline-flex; gap: 4px; align-items: center; font-weight: 700; font-size: 14px; } .bz-orow-foot .bz-i { width: 14px; height: 14px; }
+.bz-pillbtn { border: 0; border-radius: 999px; min-height: 38px; padding: 0 16px; background: var(--bz-action); color: #fff; font: 700 14px var(--bz-rounded); display: inline-flex; gap: 6px; align-items: center; justify-content: center; cursor: pointer; }
+.bz-pillbtn.green { background: #2a9a4a; } .bz-pillbtn.wide { width: 100%; }
+.bz-pillbtn .bz-i { width: 16px; height: 16px; }
+.bz-muted .bz-i { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }
+
+/* ---------- Reservierungen (wie ReservationsFeature) ---------- */
+.bz-res { display: grid; gap: 14px; max-width: 860px; }
+.bz-datepill { position: relative; }
+.bz-datepill input[type=date] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100% !important; min-height: 0 !important; }
+.bz-daysum { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); background: #e3efeb; border-radius: 16px; padding: 10px 0; font-family: var(--bz-rounded); }
+.bz-daysum > div { display: grid; justify-items: center; gap: 2px; border-left: 1px solid rgba(9,115,92,.15); }
+.bz-daysum > div:first-child { border-left: 0; }
+.bz-daysum b { display: inline-flex; gap: 5px; align-items: center; color: var(--bz-action); font-size: 17px; }
+.bz-daysum b .bz-i { width: 16px; height: 16px; }
+.bz-daysum small { color: var(--bz-muted); font-size: 12px; }
+.bz-daysum em { position: absolute; right: 10px; bottom: 3px; font-style: normal; font-size: 11px; font-weight: 700; color: #e0701f; }
+.bz-group { display: grid; gap: 8px; }
+.bz-group h4 { margin: 4px 4px 0; display: inline-flex; gap: 6px; align-items: center; font: 800 13px var(--bz-rounded); }
+.bz-group h4 .bz-i { width: 15px; height: 15px; }
+.bz-ricon { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; flex: none; color: var(--rc); background: color-mix(in srgb, var(--rc) 12%, white); }
+.bz-ricon .bz-i { width: 18px; height: 18px; }
+.bz-lcopy em { font-style: normal; font-size: 12px; font-weight: 700; }
+.bz-rtime { font-size: 15px; font-variant-numeric: tabular-nums; }
+.bz-lrow .chev { width: 14px; height: 14px; color: #b9c0bd; flex: none; }
+.bz-timeline { display: grid; gap: 12px; }
+.bz-tl-hour { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: start; }
+.bz-tl-label { display: grid; padding-top: 10px; font-family: var(--bz-rounded); }
+.bz-tl-label b { font-size: 15px; } .bz-tl-label small { color: var(--bz-muted); font-size: 11.5px; }
+.bz-daysum { padding-bottom: 18px; }
+.workspace-header { gap: 16px; }
+.workspace-header-title { min-width: 0; flex: 1 1 auto !important; overflow: hidden; }
+.workspace-header-title > div { min-width: 0; overflow: hidden; }
+.workspace-header h1 { font-family: var(--bz-rounded); font-weight: 850; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: clamp(22px, 2.4vw, 30px) !important; }
+.workspace-header .header-actions { flex: none; }

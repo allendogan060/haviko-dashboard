@@ -1732,47 +1732,90 @@ function kitchenLoadForecast() {
 }
 
 function renderOrders() {
-  const lanes = [
-    { status: "Neu", title: "Neu" },
-    { status: "In Zubereitung", title: "In Vorbereitung" },
-    { status: "Fertig", title: "Fertig" }
+  const stages = [
+    { id: "working", title: "In Arbeit", icon: "flame" },
+    { id: "ready", title: "Abholbereit", icon: "bell" },
+    { id: "delivered", title: "Fertig", icon: "check" }
   ];
+  const stage = stages.some((item) => item.id === app.orderStage) ? app.orderStage : "working";
+  const tickets = (app.data.tickets || []).filter((ticket) => {
+    if (stage === "working") return ticket.status === "Neu" || ticket.status === "In Zubereitung";
+    if (stage === "ready") return ticket.status === "Fertig";
+    return ticket.status === "Serviert";
+  });
+  const groups = new Map();
+  tickets.forEach((ticket) => {
+    const key = `${ticket.orderNumber || ticket.id}|${ticket.table}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(ticket);
+  });
+  const time = (ticket) => dateFromSwift(ticket.updatedAt || ticket.createdAt).getTime();
+  let list = [...groups.values()].map((items) => ({
+    items,
+    table: items[0].table,
+    area: items[0].area || "",
+    guests: Number(items[0].guests || 0),
+    orderNumber: items[0].orderNumber || "",
+    serviceName: items[0].serviceName || "",
+    isReorder: items.some((t) => t.isReorder),
+    urgent: items.some((t) => t.priority === "Hoch" || t.priority === "Dringend"),
+    oldest: Math.min(...items.map(time)),
+    latest: Math.max(...items.map(time))
+  }));
+  list.sort((a, b) => stage === "delivered" ? b.latest - a.latest : (Number(b.urgent) - Number(a.urgent)) || (a.oldest - b.oldest));
+  if (stage === "delivered") list = list.slice(0, 50);
   const forecast = kitchenLoadForecast();
+  const empty = {
+    working: ["Keine Bestellungen in Arbeit", "Gesendete Bons zeigen hier ihren aktuellen Küchenstatus."],
+    ready: ["Nichts abzuholen", "Fertige Gerichte erscheinen hier automatisch mit Abholstation und Ziel."],
+    delivered: ["Noch nichts fertiggestellt", "Abgeholte Bestellungen werden hier als fertig protokolliert."]
+  }[stage];
+  const minutes = (ticket) => Math.max(0, Math.round((Date.now() - dateFromSwift(ticket.createdAt).getTime()) / 60000));
   $("view").innerHTML = `
-    <div class="page-tools">
-      <div><h2>Küchen- und Servicebons</h2><p>Aktuelle Bestellungen aus Küche und Service.</p></div>
-      ${routeAllowed("tables") ? `<button class="secondary" type="button" data-route="tables">Tisch auswählen</button>` : ""}
-    </div>
-    ${forecast ? `<div class="compact-row no-icon" style="background:var(--orange-soft, #fff0e8);border-radius:var(--radius, 8px);padding:12px 14px;margin-bottom:16px;"><div class="activity-copy"><strong>${escapeHTML(forecast)}</strong></div></div>` : ""}
-    <div class="ticket-board">
-      ${lanes.map((lane) => {
-        const tickets = app.data.tickets.filter((ticket) => ticket.status === lane.status);
-        return `
-          <section class="ticket-lane">
-            <header class="ticket-lane-header"><h3>${lane.title}</h3><span>${tickets.length}</span></header>
-            <div class="ticket-stack">
-              ${tickets.length ? tickets.map(ticketCard).join("") : emptyHTML("Leer", `Keine Bons in „${lane.title}“.`)}
-            </div>
-          </section>`;
-      }).join("")}
-    </div>
-  `;
+    <div class="bz-orders">
+      <div class="bz-seg wide">
+        ${stages.map((item) => {
+          const count = (app.data.tickets || []).filter((t) => item.id === "working" ? (t.status === "Neu" || t.status === "In Zubereitung") : item.id === "ready" ? t.status === "Fertig" : false).length;
+          return `<button class="${item.id === stage ? "on" : ""}" type="button" data-order-stage="${item.id}">${bzIcon(item.icon)}<span>${item.title}${count ? ` · ${count}` : ""}</span></button>`;
+        }).join("")}
+      </div>
+      ${forecast ? `<div class="bz-hint">${bzIcon("flame")}<span>${escapeHTML(forecast)}</span></div>` : ""}
+      ${list.length ? list.map((group) => `
+        <article class="bz-ocard ${stage}">
+          <header>
+            <div><h3>${escapeHTML(group.table)}</h3>
+              <small>${group.area ? `${bzIcon("table")}${escapeHTML(group.area)}` : ""}${group.guests ? ` ${bzIcon("team")}${group.guests}` : ""}</small></div>
+            <div class="bz-ostate"><code>${escapeHTML(group.orderNumber)}</code><span>${bzIcon(stages.find((x) => x.id === stage).icon)}${stages.find((x) => x.id === stage).title}</span></div>
+          </header>
+          ${group.isReorder || group.urgent ? `<div class="bz-oflags">${group.isReorder ? `<span>NACHBESTELLUNG</span>` : ""}${group.urgent ? `<span class="red">DRINGEND</span>` : ""}</div>` : ""}
+          ${group.items.map((ticket) => `
+            <div class="bz-orow">
+              <div class="bz-orow-head">
+                <strong class="${stage === "ready" ? "green" : ""}">${stage === "ready" ? `Abholen bei ${escapeHTML(ticket.station)}` : escapeHTML(ticket.station)}${stage === "working" ? ` · ${escapeHTML(ticket.status)}` : ""}</strong>
+                <span class="${minutes(ticket) >= 15 && stage !== "delivered" ? "late" : ""}">${bzIcon("clock")}${minutes(ticket)} min</span>
+              </div>
+              <ul>${(ticket.lineItems?.length ? ticket.lineItems : (ticket.items || []).map((name) => ({ name, quantity: "" }))).map((item) => `
+                <li class="${item.status === "Fertig" ? "done" : ""}">${bzIcon(item.status === "Fertig" ? "check" : "tray")}<span>${item.quantity ? `${Number(item.quantity)}× ` : ""}${escapeHTML(item.name)}${item.extras?.length ? ` · ${escapeHTML(item.extras.join(", "))}` : ""}${item.notes ? `<small>${escapeHTML(item.notes)}</small>` : ""}</span></li>`).join("")}
+              </ul>
+              ${stage === "ready" ? `<div class="bz-orow-foot"><span>${bzIcon("chev")}Zu ${escapeHTML(ticket.table)}${ticket.area ? ` · ${escapeHTML(ticket.area)}` : ""}</span><button class="bz-pillbtn green" type="button" data-ticket-collect="${ticket.id}">${bzIcon("check")}Abgeholt</button></div>` : ""}
+              ${stage === "working" ? `<div class="bz-orow-foot"><span></span><button class="bz-pillbtn" type="button" data-ticket-advance="${ticket.id}">${ticket.status === "Neu" ? "Zubereitung starten" : "Fertig melden"}</button></div>` : ""}
+            </div>`).join("")}
+          ${group.items.length > 1 && stage === "ready" ? `<button class="bz-pillbtn green wide" type="button" data-ticket-collect-all="${escapeHTML(group.orderNumber)}" data-table="${escapeHTML(group.table)}">${bzIcon("check")}Alles für ${escapeHTML(group.table)} abgeholt</button>` : ""}
+          ${group.serviceName ? `<p class="bz-muted">${bzIcon("team")}Bestellt von ${escapeHTML(group.serviceName)}</p>` : ""}
+        </article>`).join("") : emptyHTML(empty[0], empty[1])}
+    </div>`;
 }
 
-function ticketCard(ticket) {
-  return `
-    <article class="ticket-card" style="--ticket-color:${ticketColor(ticket.status)}">
-      <header>
-        <div><h4>${escapeHTML(ticket.table)}</h4><span class="badge">${escapeHTML(ticket.station)}</span></div>
-        <time>${formatDate(ticket.createdAt, { hour: "2-digit", minute: "2-digit" })}</time>
-      </header>
-      <ul class="ticket-items">
-        ${(ticket.lineItems || []).map((item) => `<li><strong>${Number(item.quantity || 1)}×</strong> ${escapeHTML(item.name)}${item.notes ? `<br><small>${escapeHTML(item.notes)}</small>` : ""}</li>`).join("") ||
-          (ticket.items || []).map((item) => `<li>${escapeHTML(item)}</li>`).join("")}
-      </ul>
-      ${ticket.isReorder ? `<span class="badge orange">Nachbestellung</span>` : ""}
-    </article>
-  `;
+async function bzUpdateTickets(ids, status, message) {
+  const tickets = structuredClone(app.data.tickets);
+  const now = swiftDate();
+  tickets.forEach((ticket) => {
+    if (!ids.includes(ticket.id)) return;
+    ticket.status = status;
+    ticket.updatedAt = now;
+    if (status === "Fertig") (ticket.lineItems || []).forEach((item) => { item.status = "Fertig"; });
+  });
+  await savePatch({ tickets }, message);
 }
 
 function renderCounter() {
@@ -2019,45 +2062,85 @@ async function saveVoucherSettings() {
   if (await savePatch({ voucherConfiguration: configuration }, "Gutscheinformat wurde gespeichert.")) closeModal();
 }
 
+const BZ_RES_STATUS = [
+  { status: "Zu bestätigen", icon: "bell", color: "#ef7b45" },
+  { status: "Warteliste", icon: "clock", color: "#7a55b3" },
+  { status: "Geplant", icon: "calendar", color: "#2878c7" },
+  { status: "Platziert", icon: "team", color: "#0a8f70" },
+  { status: "Beendet", icon: "check", color: "#6c7471" },
+  { status: "Abgeschlossen", icon: "check", color: "#6c7471" },
+  { status: "Storniert", icon: "lock", color: "#c83d4d" },
+  { status: "Nicht erschienen", icon: "lock", color: "#c83d4d" }
+];
+
+function bzResRow(reservation, showTime = true) {
+  const meta = BZ_RES_STATUS.find((item) => item.status === reservation.status) || BZ_RES_STATUS[2];
+  return `
+    <button class="bz-lrow" type="button" data-reservation-id="${reservation.id}">
+      <span class="bz-ricon" style="--rc:${meta.color}">${bzIcon(meta.icon)}</span>
+      <span class="bz-lcopy"><strong>${escapeHTML(reservation.name)}</strong><small>${Number(reservation.guests || 0)} Gäste · ${escapeHTML(reservation.table || "Ohne Tisch")}</small><em style="color:${meta.color}">${escapeHTML(reservation.status)}</em></span>
+      ${showTime ? `<b class="bz-rtime">${formatDate(reservation.time, { hour: "2-digit", minute: "2-digit" })}</b>` : ""}
+      ${bzIcon("chev", "chev")}
+    </button>`;
+}
+
 function renderReservations() {
+  const date = new Date(`${app.reservationDate}T12:00:00`);
+  const isToday = app.reservationDate === localDateInput(new Date());
   const reservations = app.data.reservations
     .filter((reservation) => sameDay(reservation.time, app.reservationDate))
     .sort((a, b) => dateFromSwift(a.time) - dateFromSwift(b.time));
   const active = reservations.filter((item) => !["Storniert", "Nicht erschienen"].includes(item.status));
   const tableCount = new Set(active.map((item) => item.tableID).filter(Boolean)).size;
   const guests = active.reduce((sum, item) => sum + Number(item.guests || 0), 0);
+  const unassigned = active.filter((item) => !item.tableID).length;
+  const mode = app.reservationViewMode === "timeline" ? "timeline" : "list";
+  let content = "";
+  if (!reservations.length) {
+    content = emptyHTML("Keine Reservierungen", "Für diesen Tag sind keine Gäste eingetragen.");
+  } else if (mode === "list") {
+    content = BZ_RES_STATUS.map((meta) => {
+      const matches = reservations.filter((item) => item.status === meta.status);
+      if (!matches.length) return "";
+      return `<div class="bz-group"><h4 style="color:${meta.color}">${bzIcon(meta.icon)}${escapeHTML(meta.status)} · ${matches.length}</h4><div class="bz-list">${matches.map((item) => bzResRow(item)).join("")}</div></div>`;
+    }).join("") + (() => {
+      const other = reservations.filter((item) => !BZ_RES_STATUS.some((meta) => meta.status === item.status));
+      return other.length ? `<div class="bz-group"><h4>Weitere · ${other.length}</h4><div class="bz-list">${other.map((item) => bzResRow(item)).join("")}</div></div>` : "";
+    })();
+  } else {
+    const hours = [...new Set(reservations.map((item) => dateFromSwift(item.time).getHours()))].sort((a, b) => a - b);
+    content = `<div class="bz-timeline">${hours.map((hour) => {
+      const items = reservations.filter((item) => dateFromSwift(item.time).getHours() === hour);
+      const people = items.filter((item) => !["Storniert", "Nicht erschienen"].includes(item.status)).reduce((sum, item) => sum + Number(item.guests || 0), 0);
+      return `<div class="bz-tl-hour"><div class="bz-tl-label"><b>${String(hour).padStart(2, "0")}:00</b><small>${people} Pers.</small></div><div class="bz-list">${items.map((item) => bzResRow(item)).join("")}</div></div>`;
+    }).join("")}</div>`;
+  }
   $("view").innerHTML = `
-    <div class="page-tools">
-      <div><h2>Reservierungen</h2><p>Gäste, Tischzuweisung und Status an einem Ort.</p></div>
-      <div class="tool-actions">
-        <input id="reservation-date" type="date" value="${app.reservationDate}" aria-label="Reservierungsdatum">
-        <button class="primary" type="button" data-action="add-reservation">+ Reservierung</button>
+    <div class="bz-res">
+      <div class="bz-tbar">
+        <button class="bz-circle" type="button" data-res-day="-1" aria-label="Vorheriger Tag">${bzIcon("chev", "flip")}</button>
+        <label class="bz-datepill" aria-label="Datum wählen">
+          <small>${isToday ? `Heute · ${escapeHTML(date.toLocaleDateString("de-DE", { weekday: "short" }))}` : escapeHTML(date.toLocaleDateString("de-DE", { weekday: "long" }))}</small>
+          <strong>${escapeHTML(date.toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric" }))}</strong>
+          <input id="reservation-date" type="date" value="${app.reservationDate}">
+        </label>
+        <button class="bz-circle" type="button" data-res-day="1" aria-label="Nächster Tag">${bzIcon("chev")}</button>
+        ${isToday ? "" : `<button class="bz-chip" type="button" data-res-day="0">Heute</button>`}
+        <span class="bz-spacer"></span>
+        <button class="bz-circle accent" type="button" data-action="add-reservation" aria-label="Reservierung anlegen">${bzIcon("plus")}</button>
       </div>
-    </div>
-    <div class="metric-grid">
-      ${metric("Buchungen", String(active.length), "am ausgewählten Tag")}
-      ${metric("Tische", String(tableCount), `${active.filter((item) => !item.tableID).length} ohne Tisch`)}
-      ${metric("Personen", String(guests), "erwartete Gäste")}
-      ${metric("Platziert", String(active.filter((item) => item.status === "Platziert").length), "aktuell im Restaurant")}
-    </div>
-    <section class="section table-section">
-      ${reservations.length ? `
-        <table class="data-table">
-          <thead><tr><th>Zeit</th><th>Gast</th><th>Personen</th><th>Tisch</th><th>Status</th><th></th></tr></thead>
-          <tbody>
-            ${reservations.map((reservation) => `
-              <tr>
-                <td>${formatDate(reservation.time, { hour: "2-digit", minute: "2-digit" })}</td>
-                <td><button class="row-button" type="button" data-guest-id="${escapeHTML(guestKeyFor(reservation))}"><strong>${escapeHTML(reservation.name)}</strong></button><br><small>${escapeHTML(reservation.phone || reservation.email || "")}</small></td>
-                <td>${Number(reservation.guests || 0)}</td>
-                <td>${escapeHTML(reservation.table || "Nicht zugewiesen")}</td>
-                <td>${statusBadge(reservation.status)}</td>
-                <td><div class="row-actions"><button class="row-button" type="button" data-reservation-id="${reservation.id}">Öffnen</button></div></td>
-              </tr>`).join("")}
-          </tbody>
-        </table>` : emptyHTML("Keine Reservierungen", "Für dieses Datum wurden noch keine Gäste eingetragen.")}
-    </section>
-  `;
+      <div class="bz-daysum">
+        <div><b>${bzIcon("calendar")}${active.length}</b><small>Buchungen</small></div>
+        <div><b>${bzIcon("table")}${tableCount}</b><small>Tische</small></div>
+        <div><b>${bzIcon("team")}${guests}</b><small>Personen</small></div>
+        ${unassigned ? `<em>${unassigned} ohne Tisch</em>` : ""}
+      </div>
+      <div class="bz-seg wide" style="max-width:440px">
+        <button class="${mode === "list" ? "on" : ""}" type="button" data-res-mode="list">${bzIcon("menu")}<span>Liste</span></button>
+        <button class="${mode === "timeline" ? "on" : ""}" type="button" data-res-mode="timeline">${bzIcon("clock")}<span>Zeitleiste</span></button>
+      </div>
+      ${content}
+    </div>`;
 }
 
 function renderAvailability() {
@@ -5799,6 +5882,30 @@ function handleViewClick(event) {
     app.tableArea = area;
     renderTables();
     return;
+  }
+  const resDay = event.target.closest("[data-res-day]")?.dataset.resDay;
+  if (resDay !== undefined) {
+    const d = new Date(`${app.reservationDate}T12:00:00`);
+    if (Number(resDay) === 0) app.reservationDate = localDateInput(new Date());
+    else { d.setDate(d.getDate() + Number(resDay)); app.reservationDate = localDateInput(d); }
+    renderReservations();
+    return;
+  }
+  const resMode = event.target.closest("[data-res-mode]")?.dataset.resMode;
+  if (resMode) { app.reservationViewMode = resMode; renderReservations(); return; }
+  const orderStage = event.target.closest("[data-order-stage]")?.dataset.orderStage;
+  if (orderStage) { app.orderStage = orderStage; renderOrders(); return; }
+  const collectID = event.target.closest("[data-ticket-collect]")?.dataset.ticketCollect;
+  if (collectID) return bzUpdateTickets([collectID], "Serviert", "Abholung bestätigt.");
+  const collectAll = event.target.closest("[data-ticket-collect-all]");
+  if (collectAll) {
+    const ids = app.data.tickets.filter((t) => t.orderNumber === collectAll.dataset.ticketCollectAll && t.table === collectAll.dataset.table && t.status === "Fertig").map((t) => t.id);
+    return bzUpdateTickets(ids, "Serviert", "Alles abgeholt.");
+  }
+  const advanceID = event.target.closest("[data-ticket-advance]")?.dataset.ticketAdvance;
+  if (advanceID) {
+    const ticket = app.data.tickets.find((t) => t.id === advanceID);
+    if (ticket) return bzUpdateTickets([advanceID], ticket.status === "Neu" ? "In Zubereitung" : "Fertig", ticket.status === "Neu" ? "Zubereitung gestartet." : "Als fertig gemeldet.");
   }
   const tableDay = event.target.closest("[data-table-day]")?.dataset.tableDay;
   if (tableDay !== undefined) {
