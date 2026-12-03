@@ -1530,7 +1530,7 @@ function quickAction(route, title, subtitle) {
 function emptyHTML(title, text) {
   return `
     <div class="empty-state">
-      <img class="empty-mark" src="https://login.haviko.de/assets/haviko-app-icon.png" alt="">
+      <span class="bz-empty-icon">${bzIcon("tray")}</span>
       <h2>${escapeHTML(title)}</h2>
       <p>${escapeHTML(text)}</p>
     </div>
@@ -2562,19 +2562,25 @@ function renderShifts() {
   const planned = [...app.data.scheduledShifts]
     .filter((shift) => canManage() || shift.memberID === current?.id)
     .sort((a, b) => dateFromSwift(a.start) - dateFromSwift(b.start));
+  const onBreak = Boolean(app.data.activeBreakStart);
+  const runningSeconds = activeStart ? Math.max(0, (Date.now() - dateFromSwift(activeStart).getTime()) / 1000) : 0;
   $("view").innerHTML = `
-    <div class="page-tools">
-      <div><h2>Meine Schicht</h2><p>${activeStart ? `Gestartet um ${formatDate(activeStart, { hour: "2-digit", minute: "2-digit" })}` : "Derzeit nicht eingestempelt."}</p></div>
-      <div class="tool-actions">
-        ${canManage() ? `<button class="secondary" type="button" data-action="plan-shift">Schicht planen</button>` : ""}
+    <div class="bz-shift ${activeStart ? (onBreak ? "break" : "on") : ""}">
+      <div class="bz-shift-top">
+        <span class="bz-shift-icon">${bzIcon(activeStart ? (onBreak ? "clock" : "check") : "clock")}</span>
+        <div><small>${escapeHTML(current?.name || app.workspace.displayName || "")}</small>
+          <strong>${activeStart ? (onBreak ? "In der Pause" : "Im Dienst") : "Nicht im Dienst"}</strong>
+          <span>${activeStart ? `Seit ${formatDate(activeStart, { hour: "2-digit", minute: "2-digit" })} Uhr · ${durationText(runningSeconds)}` : "Stempel dich ein, wenn deine Schicht beginnt."}</span></div>
+      </div>
+      <div class="bz-shift-actions">
         ${activeStart ? `
-          <button class="secondary" type="button" data-action="toggle-break">${app.data.activeBreakStart ? "Pause beenden" : "Pause starten"}</button>
-          <button class="danger" type="button" data-action="end-shift">Ausstempeln</button>
-        ` : `<button class="primary" type="button" data-action="start-shift">Einstempeln</button>`}
+          <button class="bz-pillbtn light" type="button" data-action="toggle-break">${bzIcon("clock")}${onBreak ? "Pause beenden" : "Pause starten"}</button>
+          <button class="bz-pillbtn red" type="button" data-action="end-shift">${bzIcon("lock")}Ausstempeln</button>
+        ` : `<button class="bz-pillbtn light wide" type="button" data-action="start-shift">${bzIcon("check")}Einstempeln</button>`}
+        ${canManage() ? `<button class="bz-pillbtn ghost" type="button" data-action="plan-shift">${bzIcon("calendar")}Schicht planen</button>` : ""}
       </div>
     </div>
     <div class="metric-grid">
-      ${metric("Status", activeStart ? (app.data.activeBreakStart ? "Pause" : "Im Dienst") : "Nicht im Dienst", current?.name || app.workspace.displayName)}
       ${metric("Schichten", String(records.length), "gespeicherte Einsätze")}
       ${metric("Arbeitszeit", durationText(records.reduce((sum, record) => sum + workedSeconds(record), 0)), "gesamte Aufzeichnung")}
       ${metric("Offene Anfragen", String(app.data.shiftRequests.filter((request) => request.status === "Offen").length), "Schichtübernahmen")}
