@@ -446,3 +446,24 @@ body[data-bz-route="overview"] .view { padding: 0 !important; width: 100%; max-w
 .bz-empty-icon { width: 56px; height: 56px; border-radius: 18px; display: grid; place-items: center; background: #e3efeb; color: var(--bz-action); margin: 0 auto 8px; }
 .bz-empty-icon .bz-i { width: 26px; height: 26px; }
 #view .empty-state h2 { font-family: var(--bz-rounded); font-weight: 800; font-size: 18px; }
+
+/* ---------- QR-Bestellungen ---------- */
+.bz-ocard.qr::before { background: #ef7b45; }
+.bz-ocard.qr { box-shadow: 0 0 0 2px #ffd9c4; }
+.bz-qritems { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.bz-qritems li { display: flex; justify-content: space-between; gap: 10px; font-size: 14.5px; }
+.bz-qritems small { display: block; color: var(--bz-muted); font-size: 12px; }
+.bz-qrnote { margin: 0; display: flex; gap: 6px; align-items: flex-start; background: #fff7f2; border-radius: 12px; padding: 8px 10px; font-size: 13.5px; }
+.bz-qrnote .bz-i { width: 15px; height: 15px; flex: none; color: #ef7b45; margin-top: 2px; }
+.bz-orow-foot > b { font-size: 18px; }
+.bz-pillbtn.ghostdark { background: #fff; color: #c83d4d; border: 1px solid #f0c9ce; }
+.bz-switchrow { display: flex; gap: 14px; align-items: center; justify-content: space-between; background: #fff; border: 1px solid var(--bz-line); border-radius: 18px; padding: 14px; font-family: var(--bz-rounded); cursor: pointer; }
+.bz-switchrow span { display: grid; gap: 3px; } .bz-switchrow small { color: var(--bz-muted); font-size: 12.5px; }
+.bz-switchrow input { appearance: none; width: 50px !important; height: 30px !important; min-height: 30px !important; border-radius: 999px !important; background: #d9dedc !important; position: relative; flex: none; cursor: pointer; transition: background .2s; border: 0 !important; padding: 0 !important; }
+.bz-switchrow input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s; }
+.bz-switchrow input:checked { background: #2a9a4a !important; } .bz-switchrow input:checked::after { transform: translateX(20px); }
+.bz-qrgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.bz-qrcard { margin: 0; background: #fff; border: 1px solid var(--bz-line); border-radius: 18px; padding: 12px; text-align: center; font-family: var(--bz-rounded); }
+.bz-qrcard .bz-qr { min-width: 0; min-height: 120px; border: 0; padding: 0; }
+.bz-qrcard .bz-qr img { width: 120px; height: 120px; }
+.bz-qrcard b { display: block; } .bz-qrcard small { color: var(--bz-muted); }

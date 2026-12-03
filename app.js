@@ -1075,7 +1075,7 @@ function showWorkspace() {
 
 function routeCount(route) {
   if (route.id === "orders") {
-    return app.data.tickets.filter((ticket) => !["Serviert", "Abgebrochen"].includes(ticket.status)).length;
+    return app.data.tickets.filter((ticket) => !["Serviert", "Abgebrochen"].includes(ticket.status)).length + (app.qrOrders?.length || 0);
   }
   if (route.id === "reservations") {
     return app.data.reservations.filter(
@@ -1450,6 +1450,7 @@ const BZ_ROUTE_ICONS = {
   more: "menu", "more-desktop": "menu"
 };
 const BZ_ICONS = {
+  qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',
@@ -1645,6 +1646,7 @@ function renderTables() {
           <button class="${viewMode === "grid" ? "on" : ""}" type="button" data-view-mode="grid">${bzIcon("grid")}<span>Raster</span></button>
           <button class="${viewMode === "list" ? "on" : ""}" type="button" data-view-mode="list">${bzIcon("menu")}<span>Liste</span></button>
         </div>
+        <button class="bz-circle" type="button" data-action="table-qr" aria-label="Bestellen am Tisch und QR-Codes">${bzIcon("qr")}</button>
         ${canManage() ? `<button class="bz-circle accent" type="button" data-action="add-table" aria-label="Tisch hinzufügen">${bzIcon("plus")}</button>` : ""}
       </div>
       <div class="bz-areas">
@@ -1731,6 +1733,159 @@ function kitchenLoadForecast() {
   return `Stoßzeit voraus: ${parts.join(", ")}`;
 }
 
+// ---------- Bestellen am Tisch (QR) ----------
+async function loadQrOrders() {
+  if (!app.workspace?.restaurantId || !app.session?.access_token) return;
+  if (!["restaurant_manager", "management", "service"].includes(app.workspace.role)) return;
+  try {
+    await ensureSession();
+    const response = await fetch(`${SUPABASE_URL}/rest/v1/table_qr_orders?restaurant_id=eq.${encodeURIComponent(app.workspace.restaurantId)}&status=eq.pending&order=created_at.asc&limit=50`, { headers: authHeaders(false) });
+    if (!response.ok) return;
+    const list = await response.json();
+    const before = new Set((app.qrOrders || []).map((order) => order.id));
+    const fresh = list.filter((order) => !before.has(order.id));
+    const changed = list.length !== (app.qrOrders || []).length || fresh.length;
+    app.qrOrders = list;
+    if (app.qrOrdersLoaded && fresh.length) {
+      toast("Neue Tisch-Bestellung", fresh.map((order) => `${order.table_name}: ${money(order.total)}`).join(" · "), "success");
+    }
+    app.qrOrdersLoaded = true;
+    if (changed && !$("modal")?.open) render();
+  } catch (error) {
+    console.warn("QR-Bestellungen", error);
+  }
+}
+
+function money(value) { return formatCurrency(Number(value || 0)); }
+
+function renderQrOrderCards() {
+  const list = app.qrOrders || [];
+  if (!list.length) return "";
+  return `<div class="bz-group"><h4 style="color:#ef7b45">${bzIcon("bell")}Neue Tisch-Bestellungen · ${list.length}</h4>
+    ${list.map((order) => {
+      const minutes = Math.max(0, Math.round((Date.now() - new Date(order.created_at).getTime()) / 60000));
+      return `<article class="bz-ocard qr">
+        <header>
+          <div><h3>${escapeHTML(order.table_name || "Tisch")}</h3><small>${order.table_area ? `${bzIcon("table")}${escapeHTML(order.table_area)} ` : ""}${bzIcon("clock")}vor ${minutes} min${order.guest_name ? ` · ${escapeHTML(order.guest_name)}` : ""}</small></div>
+          <div class="bz-ostate"><code>QR-Bestellung</code><span>${bzIcon("bell")}Wartet</span></div>
+        </header>
+        <ul class="bz-qritems">${(order.items || []).map((item) => `<li><span>${Number(item.quantity)}× ${escapeHTML(item.name)}<small>${escapeHTML(item.station || "")}</small></span><b>${money(Number(item.price) * Number(item.quantity))}</b></li>`).join("")}</ul>
+        ${order.note ? `<p class="bz-qrnote">${bzIcon("report")}${escapeHTML(order.note)}</p>` : ""}
+        <div class="bz-orow-foot"><b>${money(order.total)}</b>
+          <span style="display:flex;gap:8px"><button class="bz-pillbtn ghostdark" type="button" data-qr-decline="${order.id}">Ablehnen</button>
+          <button class="bz-pillbtn green" type="button" data-qr-accept="${order.id}">${bzIcon("check")}Annehmen & bonieren</button></span></div>
+      </article>`;
+    }).join("")}</div>`;
+}
+
+async function handleQrOrder(orderID, accept) {
+  if (blockOperationalAction() || app.qrBusy) return;
+  const order = (app.qrOrders || []).find((item) => item.id === orderID);
+  if (!order) return;
+  if (accept && !activeCashDay()) {
+    toast("Kein Tag geöffnet", "Öffne zuerst den Tag, bevor du Bestellungen annimmst.", "error");
+    return;
+  }
+  if (!accept && !window.confirm(`Bestellung von ${order.table_name} ablehnen? Der Gast sieht dann „abgelehnt“.`)) return;
+  app.qrBusy = true;
+  try {
+    await rpc("handle_table_qr_order", { p_order_id: orderID, p_accept: accept, p_handled_by: app.workspace.displayName || "" });
+    app.qrOrders = (app.qrOrders || []).filter((item) => item.id !== orderID);
+    if (!accept) { toast("Abgelehnt", `Bestellung von ${order.table_name} wurde abgelehnt.`, "success"); render(); return; }
+    const tables = structuredClone(app.data.tables);
+    const table = tables.find((item) => String(item.id).toLowerCase() === String(order.table_id).toLowerCase());
+    if (!table) throw new Error("Der Tisch existiert nicht mehr.");
+    if (table.status !== "besetzt") { table.status = "besetzt"; table.guests = Math.max(1, Number(table.guests || 0)); table.statusChangedAt = swiftDate(); }
+    const cartItems = (order.items || []).map((item) => {
+      const product = app.data.products.find((p) => String(p.id).toLowerCase() === String(item.productID).toLowerCase());
+      return {
+        id: uuid(), productID: product?.id || item.productID, name: item.name, station: item.station || product?.station || "Küche",
+        price: Number(item.price), quantity: Number(item.quantity), variants: [], extras: [],
+        notes: [item.notes, order.note].filter(Boolean).join(" · "), allergens: product?.allergens || [],
+        itemKind: "product", taxRate: Number(item.taxRate ?? product?.taxRate ?? 19), voucherCode: null
+      };
+    });
+    const tickets = structuredClone(app.data.tickets);
+    const saleItems = structuredClone(app.data.tableSaleItems || {});
+    const hadItems = (saleItems[table.id] || []).length > 0;
+    saleItems[table.id] = [...(saleItems[table.id] || []), ...cartItems];
+    const stations = [...new Set(cartItems.map((item) => item.station))];
+    const orderNumber = `#QR${orderID.slice(0, 4).toUpperCase()}`;
+    stations.forEach((station) => {
+      const items = cartItems.filter((item) => item.station === station);
+      const now = swiftDate();
+      tickets.push({
+        id: uuid(), table: table.number ? `${table.name} · ${table.number}` : table.name, station,
+        items: items.map((item) => `${item.quantity}x ${item.name}`), status: "Neu", minutesWaiting: 0,
+        createdAt: now, updatedAt: now, area: table.area, guests: table.guests, orderNumber,
+        serviceName: order.guest_name ? `QR · ${order.guest_name}` : "QR-Bestellung", course: "Hauptgang", priority: "Normal",
+        lineItems: items.map((item) => ({ id: uuid(), productID: item.productID, name: item.name, quantity: item.quantity, variants: [], extras: [], notes: item.notes, allergens: item.allergens, status: "Offen" })),
+        comments: [], isReorder: hadItems, isDeferred: false, deferredAt: null
+      });
+    });
+    await savePatch({ tables, tickets, tableSaleItems: saleItems }, `Bestellung für ${table.name} ist in der Küche.`);
+  } catch (error) {
+    toast("Nicht möglich", error.message, "error");
+    loadQrOrders();
+  } finally {
+    app.qrBusy = false;
+  }
+}
+
+async function openTableQrCodes() {
+  const booking = app.data.onlineBookingConfiguration || {};
+  const publicID = booking.publicID;
+  let enabled = false;
+  try {
+    await ensureSession();
+    const response = await fetch(`${SUPABASE_URL}/rest/v1/table_qr_settings?restaurant_id=eq.${encodeURIComponent(app.workspace.restaurantId)}&select=ordering_enabled`, { headers: authHeaders(false) });
+    enabled = Boolean((await response.json())?.[0]?.ordering_enabled);
+  } catch {}
+  const tables = app.data.tables.filter((table) => !table.isPlaceholder);
+  const urlFor = (table) => `https://gastportal.haviko.de/?r=${encodeURIComponent(publicID)}&table=${encodeURIComponent(table.id)}`;
+  openModal({
+    eyebrow: "Tische",
+    title: "Bestellen am Tisch",
+    body: `
+      <div class="bz-pay">
+        <label class="bz-switchrow"><span><b>Gäste dürfen per QR-Code bestellen</b><small>Bestellungen landen erst nach deiner Bestätigung in der Küche. Bezahlt wird wie gewohnt.</small></span>
+          <input id="qr-ordering-enabled" type="checkbox" ${enabled ? "checked" : ""} ${app.workspace.role === "restaurant_manager" ? "" : "disabled"}></label>
+        ${publicID ? `<p class="bz-muted">Die QR-Codes bleiben gleich. Bereits gedruckte Tisch-Codes funktionieren weiter.</p>
+        <div class="bz-qrgrid">${tables.map((table) => `<figure class="bz-qrcard"><div class="bz-qr" data-qr-url="${escapeHTML(urlFor(table))}"></div><figcaption><b>${escapeHTML(table.name)}</b><small>${escapeHTML(table.area || "")}</small></figcaption></figure>`).join("")}</div>`
+        : `<div class="inline-alert"><strong>Online-Profil fehlt</strong><span>Veröffentliche zuerst die Online-Reservierung in den Einstellungen. Danach gibt es für jeden Tisch einen QR-Code.</span></div>`}
+      </div>`,
+    footer: `<button class="secondary" type="button" data-modal-action="close">Fertig</button>${publicID ? `<button class="primary" type="button" data-modal-action="print-table-qr">QR-Codes drucken</button>` : ""}`
+  });
+  $("qr-ordering-enabled")?.addEventListener("change", async (event) => {
+    try {
+      await rpc("set_table_qr_ordering", { p_restaurant_id: app.workspace.restaurantId, p_enabled: event.target.checked });
+      toast("Gespeichert", event.target.checked ? "Gäste können jetzt am Tisch bestellen." : "Bestellen am Tisch ist aus.", "success");
+    } catch (error) {
+      event.target.checked = !event.target.checked;
+      toast("Nicht gespeichert", error.message, "error");
+    }
+  });
+  for (let i = 0; i < 20 && !window.QRCode?.toDataURL; i++) await new Promise((r) => setTimeout(r, 150));
+  for (const box of document.querySelectorAll("[data-qr-url]")) {
+    const data = await window.QRCode.toDataURL(box.dataset.qrUrl, { margin: 1, width: 240, color: { dark: "#094038", light: "#ffffff" } });
+    box.innerHTML = `<img src="${data}" alt="QR-Code">`;
+  }
+}
+
+function printTableQrCodes() {
+  const cards = [...document.querySelectorAll(".bz-qrcard")].map((card) => card.outerHTML).join("");
+  const win = window.open("", "_blank");
+  if (!win) return toast("Pop-up blockiert", "Erlaube Pop-ups, um die QR-Codes zu drucken.", "error");
+  win.document.write(`<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Tisch-QR-Codes</title><style>
+    body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:24px}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+    figure{margin:0;border:1px solid #ddd;border-radius:16px;padding:16px;text-align:center;break-inside:avoid}
+    img{width:180px;height:180px}b{display:block;font-size:20px;margin-top:8px}small{color:#666}
+    p{margin:6px 0 0;font-size:13px;color:#094038;font-weight:600}</style></head><body>
+    <div class="g">${cards.replace(/<\/figcaption>/g, "<p>Scannen &amp; bestellen</p></figcaption>")}</div>
+    <script>window.onload=()=>window.print()<\/script></body></html>`);
+  win.document.close();
+}
+
 function renderOrders() {
   const stages = [
     { id: "working", title: "In Arbeit", icon: "flame" },
@@ -1780,6 +1935,7 @@ function renderOrders() {
         }).join("")}
       </div>
       ${forecast ? `<div class="bz-hint">${bzIcon("flame")}<span>${escapeHTML(forecast)}</span></div>` : ""}
+      ${renderQrOrderCards()}
       ${list.length ? list.map((group) => `
         <article class="bz-ocard ${stage}">
           <header>
@@ -5893,6 +6049,10 @@ function handleViewClick(event) {
   }
   const resMode = event.target.closest("[data-res-mode]")?.dataset.resMode;
   if (resMode) { app.reservationViewMode = resMode; renderReservations(); return; }
+  const qrAccept = event.target.closest("[data-qr-accept]")?.dataset.qrAccept;
+  if (qrAccept) return handleQrOrder(qrAccept, true);
+  const qrDecline = event.target.closest("[data-qr-decline]")?.dataset.qrDecline;
+  if (qrDecline) return handleQrOrder(qrDecline, false);
   const orderStage = event.target.closest("[data-order-stage]")?.dataset.orderStage;
   if (orderStage) { app.orderStage = orderStage; renderOrders(); return; }
   const collectID = event.target.closest("[data-ticket-collect]")?.dataset.ticketCollect;
@@ -5957,6 +6117,7 @@ function handleViewClick(event) {
   if (action === "add-product") openProductEditor();
   if (action === "manage-categories") openCategoryManager();
   if (action === "counter-checkout") openCounterCheckout();
+  if (action === "table-qr") openTableQrCodes();
   if (action === "voucher-settings") openVoucherSettings();
   if (action === "save-availability") saveAvailability();
   if (action === "add-blocked-period") openBlockedPeriodEditor();
@@ -6010,6 +6171,7 @@ function handleModalClick(event) {
   if (action === "add-configured-cart") addConfiguredCart(id);
   if (action === "remove-cart") removeCart(id);
   if (action === "submit-order") submitOrder();
+  if (action === "print-table-qr") printTableQrCodes();
   if (action === "pay") openPayment(id);
   if (action === "pay-method") {
     app.payMethodID = id;
@@ -6336,6 +6498,8 @@ updateOnlineStatus();
   const underMaintenance = await checkMaintenanceMode();
   setInterval(checkMaintenanceMode, 30000);
   setInterval(checkSessionStillValid, 30000);
+  setInterval(loadQrOrders, 12000);
+  setTimeout(loadQrOrders, 2500);
   if (underMaintenance) return;
   start();
 })();
