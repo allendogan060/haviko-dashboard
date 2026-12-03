@@ -1104,8 +1104,9 @@ function navButton(route, mobile = false) {
   const title = mobile ? (mobileTitles[route.id] || route.title) : route.title;
   return `
     <button class="nav-button ${app.route === route.id ? "selected" : ""}"
-      type="button" data-route="${route.id}" aria-current="${app.route === route.id ? "page" : "false"}">
-      <span>${escapeHTML(title)}</span>
+      type="button" data-route="${route.id}" aria-current="${app.route === route.id ? "page" : "false"}" aria-label="${escapeHTML(route.title)}">
+      ${bzIcon(BZ_ROUTE_ICONS[route.id] || "grid", "nav-ic")}
+      <span class="nav-label">${escapeHTML(title)}</span>
       ${count && !mobile ? `<span class="nav-count">${count}</span>` : ""}
     </button>
   `;
@@ -1128,7 +1129,16 @@ function buildNavigation() {
   } else {
     mobileRoutes.push(...allowed.filter((route) => !mobileRoutes.includes(route)).slice(0, 5 - mobileRoutes.length));
   }
-  $("mobile-navigation").innerHTML = mobileRoutes.map((route) => navButton(route, true)).join("");
+  const pillIDs = ["overview", "tables", "counter", "orders"].filter((id) => allowed.some((route) => route.id === id));
+  const pillRoutes = pillIDs.map((id) => allowed.find((route) => route.id === id));
+  pillRoutes.push({ id: "more", title: "Mehr", roles: [] });
+  $("mobile-navigation").innerHTML = `
+    <button class="bz-round" type="button" data-route="more" aria-label="Suchen">${bzIcon("search")}</button>
+    <div class="bz-pill">${pillRoutes.map((route) => navButton(route, true)).join("")}</div>
+    ${allowed.some((route) => route.id === "chat")
+      ? `<button class="bz-round bz-haviki" type="button" data-route="chat" aria-label="Chat">${bzIcon("chat")}</button>`
+      : ""}`;
+  void mobileRoutes;
 }
 
 function navigate(routeID, options = {}) {
@@ -1154,6 +1164,7 @@ function navigate(routeID, options = {}) {
 function render() {
   const route = routes.find((item) => item.id === app.route);
   document.title = `${route?.title || "Dashboard"} | Haviko`;
+  document.body.dataset.route = app.route;
   $("page-title").textContent = route?.title || "Haviko";
   switch (app.route) {
     case "tables": renderTables(); break;
@@ -1306,81 +1317,172 @@ function renderOverview() {
   const activeTables = app.data.tables.filter((table) => table.status === "besetzt");
   const openTickets = app.data.tickets.filter((ticket) => ["Neu", "In Zubereitung", "Fertig"].includes(ticket.status));
   const readyTickets = openTickets.filter((ticket) => ticket.status === "Fertig");
-  const seatedReservations = todayReservations.filter((reservation) => reservation.status === "Platziert");
-  const expectedReservations = todayReservations.filter((reservation) => reservation.status !== "Platziert");
-  const revenue = app.data.paymentRecords
-    .filter((payment) => sameDay(payment.createdAt))
-    .reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+  const pendingReservations = todayReservations.filter((reservation) => reservation.status === "Zu bestätigen");
+  const trend = weeklyRevenueTrend();
+  const today = trend.days[6]?.total || 0;
+  const yesterday = trend.days[5]?.total || 0;
+  const guestsToday = todayReservations.reduce((sum, item) => sum + Number(item.guests || 0), 0);
+  const seatsTotal = app.data.tables.reduce((sum, table) => sum + Number(table.seats || 0), 0);
+  const utilization = app.data.tables.length ? Math.round((activeTables.length / app.data.tables.length) * 100) : 0;
   const cashDay = activeCashDay();
+  const ratings = app.data.guestReviews.map((review) => Number(review.rating || 0)).filter(Boolean);
+  const rating = ratings.length ? (ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1).replace(".", ",") : null;
   const nextReservation = [...todayReservations]
     .filter((reservation) => dateFromSwift(reservation.time) >= new Date())
     .sort((a, b) => dateFromSwift(a.time) - dateFromSwift(b.time))[0];
-  const activities = [
-    ...todayReservations.map((reservation) => ({
-      symbol: "R",
-      title: reservation.name,
-      subtitle: `${reservation.guests} Personen · ${reservation.status}`,
-      date: reservation.time
-    })),
-    ...openTickets.map((ticket) => ({
-      symbol: "B",
-      title: `${ticket.table} · ${ticket.station}`,
-      subtitle: `${ticket.lineItems?.length || ticket.items?.length || 0} Positionen · ${ticket.status}`,
-      date: ticket.createdAt
-    }))
-  ].sort((a, b) => dateFromSwift(a.date) - dateFromSwift(b.date)).slice(0, 8);
+  const name = app.data.restaurantName || app.workspace?.restaurantName || "Haviko";
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join("");
+  const change = (now, before) => {
+    if (!before && !now) return `<em class="flat">${bzIcon("arrowUp")}0%</em>`;
+    const pct = before ? Math.round(((now - before) / before) * 100) : 100;
+    return `<em class="${pct >= 0 ? "up" : "down"}">${bzIcon(pct >= 0 ? "arrowUp" : "arrowDown")}${Math.abs(pct)}%</em>`;
+  };
+  const kpi = (route, label, value, delta, first = false) => {
+    const allowed = route && routeAllowed(route);
+    return `<${allowed ? "button" : "div"} class="bz-kpi ${first ? "on" : ""}" ${allowed ? `type="button" data-route="${route}"` : ""}>
+      <span>${escapeHTML(label)}</span><strong>${value}</strong>${delta || ""}</${allowed ? "button" : "div"}>`;
+  };
 
-  const holiday = upcomingHoliday();
+  const important = [];
+  if (canManage() && !cashDay) important.push({ route: "reports", icon: "lock", tone: "orange", title: "Kassentag öffnen", text: "Vor dem ersten Verkauf" });
+  if (canManage() && cashDay && new Date().getHours() >= 22) important.push({ route: "reports", icon: "lock", tone: "orange", title: "Kassenabschluss fällig", text: "Tagesabschluss erstellen" });
+  if (canManage() && app.data.fiscalizationState !== "ready") important.push({ route: "settings", icon: "shield", tone: "red", title: "Fiskalisierung prüfen", text: "TSE und Steuerdaten vervollständigen" });
+  if (readyTickets.length) important.push({ route: "orders", icon: "bell", tone: "green", title: `${readyTickets.length} ${readyTickets.length === 1 ? "Bon ist" : "Bons sind"} abholbereit`, text: "Jetzt servieren oder ausgeben" });
+  if (pendingReservations.length) important.push({ route: "reservations", icon: "calendar", tone: "blue", title: `${pendingReservations.length} Reservierung${pendingReservations.length === 1 ? "" : "en"} bestätigen`, text: "Gäste warten auf Antwort" });
+
+  const shiftStart = app.data.activeShiftStart;
+  const activities = [];
+  if (shiftStart != null) {
+    activities.push(`<button class="bz-act green" type="button" data-route="shifts">
+      <span class="ic">${bzIcon("clock")}</span><span class="tx"><b>Schicht läuft</b><small>Seit ${formatDate(shiftStart, { hour: "2-digit", minute: "2-digit" })} Uhr im Dienst</small></span>${bzIcon("chev", "chev")}</button>`);
+  } else if (routeAllowed("shifts")) {
+    activities.push(`<button class="bz-act" type="button" data-route="shifts">
+      <span class="ic">${bzIcon("clock")}</span><span class="tx"><b>Schicht starten</b><small>Einstempeln und Pausen erfassen</small></span>${bzIcon("chev", "chev")}</button>`);
+  }
+  if (nextReservation) {
+    activities.push(`<button class="bz-act" type="button" data-route="reservations">
+      <span class="ic">${bzIcon("calendar")}</span><span class="tx"><b>${escapeHTML(nextReservation.name)} · ${nextReservation.guests} Pers.</b><small>Nächste Reservierung um ${formatDate(nextReservation.time, { hour: "2-digit", minute: "2-digit" })} Uhr</small></span>${bzIcon("chev", "chev")}</button>`);
+  }
+  if (openTickets.length) {
+    activities.push(`<button class="bz-act" type="button" data-route="orders">
+      <span class="ic">${bzIcon("tray")}</span><span class="tx"><b>${openTickets.length} offene Bons</b><small>${readyTickets.length} abholbereit · ${openTickets.length - readyTickets.length} in Arbeit</small></span>${bzIcon("chev", "chev")}</button>`);
+  }
+
+  const quick = [
+    ["tables", "table", "Tisch öffnen"], ["counter", "tag", "Theke"], ["reservations", "calendar", "Reservierung"],
+    ["products", "box", "Produkte"], ["team", "team", "Team"], ["analytics", "chart", "Statistik"]
+  ].filter(([route]) => routeAllowed(route));
+
   $("view").innerHTML = `
-    <section class="dashboard-hero">
-      <div>
-        <p class="eyebrow">Heute</p>
-        <h2>${escapeHTML(app.data.restaurantName || app.workspace?.restaurantName || "Haviko")}</h2>
-        <p>${formatDate(new Date(), { weekday: "long", day: "numeric", month: "long" })}${nextReservation ? ` · Nächste Reservierung ${formatDate(nextReservation.time, { hour: "2-digit", minute: "2-digit" })}` : ""}</p>
+    <section class="bz-hero">
+      <div class="bz-hero-top">
+        <span class="bz-avatar">${escapeHTML(initials || "H")}</span>
+        <div class="bz-hero-title">
+          <div class="bz-name"><strong>${escapeHTML(name)}</strong>${rating ? `<span class="bz-rating">${bzIcon("star")}${rating}</span>` : ""}</div>
+          <span class="bz-status ${cashDay ? "open" : ""}"><i></i>${cashDay ? "Kassentag offen" : formatDate(new Date(), { weekday: "short" }) + " " + formatDate(new Date(), { hour: "2-digit", minute: "2-digit" })}</span>
+        </div>
+        <button class="bz-hround" type="button" data-route="inbox" aria-label="Postfach">${bzIcon("bell")}</button>
+        <button class="bz-hround" type="button" data-route="reservations" aria-label="Neu">${bzIcon("plus")}</button>
       </div>
-      <div class="dashboard-hero-status">
-        <span class="badge ${cashDay ? "green" : "orange"}">${cashDay ? "Kassentag offen" : "Kassentag geschlossen"}</span>
-        <span class="badge ${app.data.fiscalizationState === "ready" ? "green" : "orange"}">${app.data.fiscalizationState === "ready" ? "Fiskal bereit" : "Fiskal prüfen"}</span>
+      <div class="bz-kpis">
+        ${canManage() ? kpi("analytics", "Tagesumsatz", escapeHTML(formatCurrency(today)), change(today, yesterday), true) : kpi(null, "Tagesumsatz", "–", "", true)}
+        ${kpi("reservations", "Gäste", String(guestsToday), `<em class="flat">${seatsTotal} Plätze</em>`)}
+        ${kpi("reservations", "Reservierungen", String(todayReservations.length), pendingReservations.length ? `<em class="down">${pendingReservations.length} offen</em>` : `<em class="flat">bestätigt</em>`)}
+        ${kpi("tables", "Auslastung", `${utilization}%`, `<em class="flat">${activeTables.length}/${app.data.tables.length} Tische</em>`)}
+        ${kpi("orders", "Bons", String(openTickets.length), `<em class="up">${readyTickets.length} fertig</em>`)}
       </div>
+      ${canManage() ? bzChart(trend.days) : ""}
+      ${canManage() ? `<div class="bz-hero-actions">
+        <button class="bz-glass" type="button" data-route="analytics">${bzIcon("calendar")}7 Tage</button>
+        <button class="bz-glass" type="button" data-route="reports">${bzIcon("report")}Berichte</button>
+      </div>` : ""}
     </section>
-    ${holiday ? `<div class="compact-row no-icon" style="background:var(--purple-soft, #f2edfa);border-radius:var(--radius, 8px);padding:12px 14px;margin-bottom:16px;"><div class="activity-copy"><strong>${escapeHTML(holiday.name)}</strong><span>${holiday.date.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })} · oft mehr Gäste als sonst</span></div></div>` : ""}
-    <div id="dashboard-incident-banner"></div>
-    <div id="weather-widget"></div>
-    <div class="metric-grid dashboard-metric-grid">
-      ${canManage() ? dashboardMetric("analytics", "Umsatz heute", formatCurrency(revenue), "Tippen für Statistik", "green") : dashboardMetric("analytics", "Umsatz heute", "—", "Nur für Restaurantleitung")}
-      ${dashboardMetric("reservations", "Reservierungen", String(todayReservations.length), `${todayReservations.reduce((sum, item) => sum + Number(item.guests || 0), 0)} Personen · ${expectedReservations.length} erwartet`, "orange")}
-      ${dashboardMetric("tables", "Aktive Tische", String(activeTables.length), `${app.data.tables.length} Tische insgesamt · ${seatedReservations.length} platziert`, "blue")}
-      ${dashboardMetric("orders", "Offene Bons", String(openTickets.length), `${readyTickets.length} abholbereit`, "purple")}
-    </div>
-    <div class="split-layout">
-      <section class="section">
-        <header class="section-header"><div><h2>Live-Betrieb</h2><span>Reservierungen und Bons in zeitlicher Reihenfolge</span></div></header>
-        <div class="section-body">
-          ${activities.length ? `
-            <div class="activity-list">${activities.map((item) => `
-              <div class="activity-row no-icon">
-                <div class="activity-copy"><strong>${escapeHTML(item.title)}</strong><span>${escapeHTML(item.subtitle)}</span></div>
-                <time>${formatDate(item.date, { hour: "2-digit", minute: "2-digit" })}</time>
-              </div>`).join("")}
-            </div>` : emptyHTML("Noch nichts los", "Reservierungen und Bestellungen erscheinen hier automatisch.")}
-        </div>
-      </section>
-      <section class="section">
-        <header class="section-header"><div><h2>Schnellzugriff</h2><span>Die wichtigsten Arbeitsbereiche</span></div></header>
-        <div class="section-body compact-list">
-          ${canManage() ? quickAction("analytics", "Statistik öffnen", "Umsatz, Bons und Team auswerten") : ""}
-          ${quickAction("reservations", "Reservierung anlegen", "Gast und Tisch eintragen")}
-          ${routeAllowed("tables") ? quickAction("tables", "Tisch öffnen", "Walk-in platzieren oder bestellen") : ""}
-          ${routeAllowed("orders") ? quickAction("orders", "Bons prüfen", "Küche und Abholung") : ""}
-          ${routeAllowed("counter") ? quickAction("counter", "Theke öffnen", "Schnellverkauf vorbereiten") : ""}
-          ${routeAllowed("shifts") ? quickAction("shifts", "Schicht verwalten", "Ein- und ausstempeln") : ""}
-        </div>
-      </section>
-    </div>
-    ${renderWeeklyTrendSection()}
+    <section class="bz-sheet">
+      <div id="dashboard-incident-banner"></div>
+      ${important.length ? `<div class="bz-card bz-important">
+        <h3>Jetzt wichtig</h3>
+        ${important.map((item) => `<button class="bz-imp" type="button" data-route="${item.route}">
+          <span class="ic ${item.tone}">${bzIcon(item.icon)}</span><span class="tx"><b>${escapeHTML(item.title)}</b><small>${escapeHTML(item.text)}</small></span>${bzIcon("chev", "chev")}</button>`).join("")}
+      </div>` : ""}
+      <h2 class="bz-hello"><span>Hallo!</span> Deine Aktivitäten</h2>
+      <div class="bz-acts">
+        ${activities.join("") || `<div class="bz-card bz-empty"><b>Ruhiger Moment</b><small>Reservierungen und Bons erscheinen hier automatisch.</small></div>`}
+        <div id="weather-widget"></div>
+      </div>
+      ${quick.length ? `<h2 class="bz-sub">Schnellzugriff</h2>
+      <div class="bz-quick">${quick.map(([route, icon, label]) => `<button type="button" data-route="${route}"><span class="ic">${bzIcon(icon)}</span>${escapeHTML(label)}</button>`).join("")}</div>` : ""}
+    </section>
   `;
   renderDashboardIncidentBanner();
   loadWeatherWidget();
+}
+
+function bzChart(days) {
+  const w = 600, h = 150, pad = 8;
+  const max = Math.max(1, ...days.map((day) => day.total));
+  const nice = Math.ceil(max / 140) * 140 || 140;
+  const pts = days.map((day, i) => [pad + (i * (w - pad * 2)) / (days.length - 1), h - pad - (day.total / nice) * (h - pad * 2)]);
+  let path = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 1; i < pts.length; i += 1) {
+    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], cx = (x0 + x1) / 2;
+    path += ` C${cx},${y0} ${cx},${y1} ${x1},${y1}`;
+  }
+  const area = `${path} L${pts[pts.length - 1][0]},${h - pad} L${pts[0][0]},${h - pad} Z`;
+  const grid = [1, 2, 3].map((n) => {
+    const y = h - pad - (n / 3) * (h - pad * 2);
+    return `<line x1="0" x2="${w}" y1="${y}" y2="${y}" />`;
+  }).join("");
+  const ylabels = [1, 2, 3].map((n) => `<span style="top:${((h - pad - (n / 3) * (h - pad * 2)) / h) * 100}%">${Math.round((nice / 3) * n)}</span>`).join("");
+  const label = (d) => d.toLocaleDateString("de-DE", { day: "numeric", month: "short" });
+  return `<div class="bz-chart">
+    <div class="bz-plot"><div class="bz-ylabels">${ylabels}</div>
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Umsatz der letzten 7 Tage">
+      <defs><linearGradient id="bzfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3ddc97" stop-opacity=".35"/><stop offset="1" stop-color="#3ddc97" stop-opacity="0"/></linearGradient></defs>
+      <g class="grid">${grid}</g>
+      <path class="area" d="${area}" fill="url(#bzfill)"/>
+      <path class="line" d="${path}" pathLength="1"/>
+    </svg><i class="bz-dot" style="left:${(pts[pts.length - 1][0] / w) * 100}%;top:${(pts[pts.length - 1][1] / h) * 100}%"></i></div>
+    <div class="bz-axis"><span>${label(days[0].date)}</span><span>${label(days[3].date)}</span><span>${label(days[6].date)}</span></div>
+  </div>`;
+}
+
+const BZ_ROUTE_ICONS = {
+  overview: "home", tables: "table", orders: "tray", counter: "tag", vouchers: "gift", reservations: "calendar",
+  availability: "clock", guests: "card", products: "box", team: "team", shifts: "clock", chat: "chat",
+  analytics: "chart", reviews: "star", reports: "report", inbox: "bell", stations: "flame", settings: "gear",
+  more: "menu", "more-desktop": "menu"
+};
+const BZ_ICONS = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',
+  tray: '<path d="M3 13l3-8h12l3 8v6a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><path d="M3 13h5l1 2h6l1-2h5"/>',
+  tag: '<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="8" cy="8" r="1.5"/>',
+  gift: '<rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8M12 8v13M12 8c-2-4-6-4-6-1s6 1 6 1zm0 0c2-4 6-4 6-1s-6 1-6 1z"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  card: '<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="11" r="2"/><path d="M6 16a3 3 0 016 0M14 10h4M14 14h3"/>',
+  box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+  team: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0114 0"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14a5 5 0 015 5"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  star: '<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>',
+  report: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  bell: '<path d="M6 16V11a6 6 0 0112 0v5l2 2H4z"/><path d="M10 20a2 2 0 004 0"/>',
+  flame: '<path d="M12 3c3 4 6 6 6 11a6 6 0 01-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-3 0-5 1-8z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  chev: '<path d="M9 6l6 6-6 6"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 017.5-2"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  arrowDown: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  cloud: '<path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.5A4 4 0 1117 18z"/>'
+};
+function bzIcon(name, cls = "") {
+  return `<svg class="bz-i ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BZ_ICONS[name] || BZ_ICONS.grid}</svg>`;
 }
 
 const WEATHER_CODE_TEXT = {
@@ -1400,7 +1502,7 @@ async function loadWeatherWidget() {
   const lat = settings?.clockInLatitude;
   const lon = settings?.clockInLongitude;
   if (lat == null || lon == null) {
-    el.innerHTML = `<div class="compact-row no-icon" style="background:var(--surface-soft, #f4f4f6);border-radius:var(--radius, 8px);padding:12px 14px;margin-bottom:16px;"><div class="activity-copy"><strong>Wetter nicht verfügbar</strong><span>Adresse in den Einstellungen vervollständigen und Standort übernehmen.</span></div></div>`;
+    el.innerHTML = "";
     return;
   }
   try {
@@ -1411,9 +1513,9 @@ async function loadWeatherWidget() {
     if (!current) throw new Error("no current weather");
     const description = WEATHER_CODE_TEXT[current.weathercode] || "Aktuelles Wetter";
     const temp = Math.round(current.temperature);
-    el.innerHTML = `<div class="compact-row no-icon" style="background:var(--blue-soft, #eaf2fb);border-radius:var(--radius, 8px);padding:12px 14px;margin-bottom:16px;"><div class="activity-copy"><strong>${temp}°C · ${escapeHTML(description)}</strong><span>Am Restaurantstandort</span></div></div>`;
+    el.innerHTML = `<div class="bz-act"><span class="ic">${bzIcon("cloud")}</span><span class="tx"><b>${escapeHTML(description)}, ${temp}°</b><small>Am Restaurantstandort</small></span></div>`;
   } catch (error) {
-    el.innerHTML = `<div class="compact-row no-icon" style="background:var(--surface-soft, #f4f4f6);border-radius:var(--radius, 8px);padding:12px 14px;margin-bottom:16px;"><div class="activity-copy"><strong>Wetter nicht verfügbar</strong><span>Bitte später erneut versuchen.</span></div></div>`;
+    el.innerHTML = "";
   }
 }
 
@@ -5753,3 +5855,8 @@ updateOnlineStatus();
   if (underMaintenance) return;
   start();
 })();
+
+// Nur lokal: Testzugriff für die Vorschau mit Beispieldaten.
+if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
+  window.__haviko = { app, normalizeState, showWorkspace, navigate, render };
+}
