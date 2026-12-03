@@ -853,6 +853,7 @@ function normalizeState(state = {}) {
     paymentRecords: state.paymentRecords || [],
     counterSales: state.counterSales || [],
     vouchers: state.vouchers || [],
+    companies: state.companies || [],
     voucherConfiguration: state.voucherConfiguration || {
       style: "Buchstaben + Zahlen",
       prefix: "GUT",
@@ -2106,9 +2107,10 @@ function removeCounterCartItem(itemID) {
 function openCounterCheckout() {
   if (blockOperationalAction()) return;
   if (!app.fiscalStatus) loadFiscalStatus();
-  const methods = bzPayMethods();
+  const methods = bzPayMethods(false);
   if (!app.payMethodID || !methods.some((m) => m.id === app.payMethodID)) app.payMethodID = methods[0]?.id || "";
   const total = counterCartTotal();
+  const counterMethod = methods.find((m) => m.id === app.payMethodID);
   openModal({
     eyebrow: "Theke",
     title: "Bezahlen",
@@ -2117,8 +2119,9 @@ function openCounterCheckout() {
         <div class="bz-pay-total"><small>Summe</small><strong>${formatCurrency(total)}</strong></div>
         <div class="bz-bon">${app.counterCart.map((item) => `<div class="bz-bonrow"><span>${Number(item.quantity || 1)}× ${escapeHTML(item.name)}</span><strong>${formatCurrency(Number(item.price || 0) * Number(item.quantity || 1))}</strong></div>`).join("")}</div>
         <div class="bz-methods">
-          ${methods.map((method) => `<button class="bz-method ${method.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${method.id}" data-table="counter">${bzIcon(method.kind === "Bar" || /bar/i.test(method.name) ? "box" : "card")}<span>${escapeHTML(method.name)}</span></button>`).join("")}
+          ${methods.map((method) => `<button class="bz-method ${method.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${method.id}" data-table="counter">${bzIcon(bzMethodIcon(method))}<span>${escapeHTML(method.name)}</span></button>`).join("")}
         </div>
+        ${bzIsVoucher(counterMethod) ? `<label class="field"><span>Gutscheincode</span><input id="pay-voucher" type="text" autocomplete="off" value="${escapeHTML(app.payDraft?.voucher || "")}"></label>` : ""}
         <p class="bz-muted">Der Beleg wird über die TSE signiert, genau wie in der App.</p>
       </div>`,
     footer: `
@@ -2129,9 +2132,21 @@ function openCounterCheckout() {
 
 async function submitCounterPayment() {
   if (blockOperationalAction() || app.paying) return;
-  const method = bzPayMethods().find((m) => m.id === app.payMethodID);
+  bzReadPayDraft();
+  const method = bzPayMethods(false).find((m) => m.id === app.payMethodID);
   const gross = Math.round(counterCartTotal() * 100) / 100;
   if (!method || gross <= 0 || !activeCashDay()) return;
+  let counterVouchers = null;
+  const counterExtra = {};
+  if (bzIsVoucher(method)) {
+    const voucher = bzFindVoucher(app.payDraft?.voucher, gross);
+    if (!voucher) { toast("Gutschein", "Gutschein ungültig oder Restwert zu niedrig.", "error"); return; }
+    counterVouchers = structuredClone(app.data.vouchers);
+    const v = counterVouchers.find((item) => item.id === voucher.id);
+    v.remainingBalance = Math.round((Number(v.remainingBalance) - gross) * 100) / 100;
+    if (v.remainingBalance <= 0.004) { v.remainingBalance = 0; v.isActive = false; }
+    counterExtra.voucherCode = String(voucher.code).toUpperCase();
+  }
   const lineItems = app.counterCart.map((item) => {
     const product = app.data.products.find((p) => p.id === item.productID);
     return { id: uuid(), name: item.name, quantity: Number(item.quantity || 1), unitPrice: Number(item.price || 0), taxRate: Number(item.taxRate ?? product?.taxRate ?? 19), itemKind: "product" };
@@ -2147,9 +2162,10 @@ async function submitCounterPayment() {
   try {
     const receipt = await bzRecordSale({
       source: "Theke", sourceName: "Theke", lineItems, gross, tip: 0, method,
-      extraPatch: { counterSales: [sale, ...(app.data.counterSales || [])] }
+      extraPatch: { counterSales: [sale, ...(app.data.counterSales || [])], ...(counterVouchers ? { vouchers: counterVouchers } : {}) },
+      paymentExtra: counterExtra
     });
-    if (receipt) { app.counterCart = []; await bzShowReceipt(receipt); }
+    if (receipt) { app.counterCart = []; app.payDraft = null; await bzShowReceipt(receipt); }
     else if (button) { button.disabled = false; button.textContent = "Erneut versuchen"; }
   } finally {
     app.paying = false;
@@ -4420,8 +4436,33 @@ async function setTableStatus(tableID, status, guests = 0) {
   }
 }
 
-function bzPayMethods() {
-  return activePaymentMethods().filter((method) => !["Gutschein", "Rechnung"].includes(method.kind) && !/gutschein|rechnung/i.test(method.name || ""));
+function bzPayMethods(includeInvoice = true) {
+  return activePaymentMethods().filter((method) => includeInvoice || !bzIsInvoice(method));
+}
+function bzIsVoucher(method) { return method?.kind === "Gutschein" || /gutschein/i.test(method?.name || ""); }
+function bzIsInvoice(method) { return method?.kind === "Rechnung" || /rechnung/i.test(method?.name || ""); }
+function bzMethodIcon(method) {
+  if (bzIsVoucher(method)) return "gift";
+  if (bzIsInvoice(method)) return "report";
+  return method.kind === "Bar" || /bar/i.test(method.name) ? "box" : "card";
+}
+function bzFindVoucher(code, amount) {
+  const normalized = String(code || "").trim().toUpperCase();
+  if (!normalized) return null;
+  return (app.data.vouchers || []).find((v) => String(v.code || "").toUpperCase() === normalized && v.isActive !== false && Number(v.remainingBalance || 0) >= amount - 0.004) || null;
+}
+function bzReadPayDraft() {
+  if (!$("pay-amount") && !$("pay-tip") && !$("pay-voucher")) return;
+  app.payDraft = {
+    ...(app.payDraft || {}),
+    amount: $("pay-amount")?.value ?? app.payDraft?.amount,
+    tip: $("pay-tip")?.value ?? app.payDraft?.tip,
+    voucher: $("pay-voucher")?.value ?? app.payDraft?.voucher,
+    company: $("pay-company")?.value ?? app.payDraft?.company
+  };
+}
+function bzParseMoney(value) {
+  return Math.round(Number(String(value || "0").replace(",", ".")) * 100) / 100 || 0;
 }
 
 function openPayment(tableID) {
@@ -4429,29 +4470,44 @@ function openPayment(tableID) {
   if (!app.fiscalStatus) loadFiscalStatus();
   const table = app.data.tables.find((item) => item.id === tableID);
   if (!table) return;
+  if (app.payDraft?.tableID !== tableID) app.payDraft = { tableID };
   const paid = Number(app.data.tablePaidAmounts?.[tableID] || 0);
-  const open = tableRemainingBalance(tableID);
-  const methods = bzPayMethods();
+  const open = Math.round(tableRemainingBalance(tableID) * 100) / 100;
+  const methods = bzPayMethods(true);
   if (!app.payMethodID || !methods.some((m) => m.id === app.payMethodID)) app.payMethodID = methods[0]?.id || "";
+  const method = methods.find((m) => m.id === app.payMethodID);
   const items = (app.data.tableSaleItems?.[tableID] || []);
   const name = table.number ? `${table.name} · ${table.number}` : table.name;
+  const draft = app.payDraft;
+  const companies = app.data.companies || [];
   openModal({
     eyebrow: "Bezahlen",
     title: name,
     body: `
       <div class="bz-pay">
         <div class="bz-pay-total"><small>Offen</small><strong>${formatCurrency(open)}</strong></div>
+        ${paid > 0.004 ? `<p class="bz-muted">Bereits bezahlt: ${formatCurrency(paid)}</p>` : ""}
         ${items.length ? `<div class="bz-bon">${items.map((item) => `<div class="bz-bonrow"><span>${Number(item.quantity || 1)}× ${escapeHTML(item.name)}</span><strong>${formatCurrency(Number(item.price || 0) * Number(item.quantity || 1))}</strong></div>`).join("")}</div>` : ""}
-        ${paid > 0.004 ? `<div class="inline-alert"><strong>Teilzahlung aus der App</strong><span>Für diesen Tisch wurde schon in der App teilweise kassiert. Bitte den Rest auch in der App kassieren.</span></div>` : ""}
         <div class="bz-methods">
-          ${methods.map((method) => `<button class="bz-method ${method.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${method.id}" data-table="${tableID}">${bzIcon(method.kind === "Bar" || /bar/i.test(method.name) ? "box" : "card")}<span>${escapeHTML(method.name)}</span></button>`).join("") || `<p class="bz-muted">Keine Zahlungsart aktiv.</p>`}
+          ${methods.map((m) => `<button class="bz-method ${m.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${m.id}" data-table="${tableID}">${bzIcon(bzMethodIcon(m))}<span>${escapeHTML(m.name)}</span></button>`).join("") || `<p class="bz-muted">Keine Zahlungsart aktiv.</p>`}
         </div>
-        <label class="field"><span>Trinkgeld (optional)</span><input id="pay-tip" type="number" min="0" step="0.5" inputmode="decimal" placeholder="0,00"></label>
+        <label class="field"><span>Betrag (weniger als offen = Teilzahlung)</span>
+          <div class="bz-amountrow">
+            <input id="pay-amount" type="number" min="0.01" max="${open}" step="0.01" inputmode="decimal" value="${escapeHTML(draft.amount ?? open.toFixed(2))}">
+            <button class="secondary" type="button" data-modal-action="pay-fill" data-id="${tableID}" data-value="${open.toFixed(2)}">Alles</button>
+            <button class="secondary" type="button" data-modal-action="pay-fill" data-id="${tableID}" data-value="${(Math.round(open * 50) / 100).toFixed(2)}">Hälfte</button>
+          </div>
+        </label>
+        ${bzIsVoucher(method) ? `<label class="field"><span>Gutscheincode</span><input id="pay-voucher" type="text" autocomplete="off" placeholder="z. B. HAVIKO-1234" value="${escapeHTML(draft.voucher || "")}"></label>` : ""}
+        ${bzIsInvoice(method) ? (companies.length
+          ? `<label class="field"><span>Firma</span><select id="pay-company">${companies.map((c) => `<option value="${c.id}" ${draft.company === c.id ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")}</select></label>`
+          : `<div class="inline-alert"><strong>Keine Firma angelegt</strong><span>Lege Firmen für Rechnungen in der App unter Kasse an.</span></div>`) : ""}
+        ${method && method.tipPromptEnabled !== false && !bzIsVoucher(method) && !bzIsInvoice(method) ? `<label class="field"><span>Trinkgeld (optional)</span><input id="pay-tip" type="number" min="0" step="0.5" inputmode="decimal" placeholder="0,00" value="${escapeHTML(draft.tip || "")}"></label>` : ""}
         <p class="bz-muted">Der Beleg wird über die TSE signiert, genau wie in der App.</p>
       </div>`,
     footer: `
       <button class="secondary" type="button" data-modal-action="close">Abbrechen</button>
-      <button class="primary bz-green" type="button" data-modal-action="submit-payment" data-id="${tableID}" ${open > 0.004 && paid <= 0.004 && app.payMethodID && activeCashDay() ? "" : "disabled"}>Kassieren · ${formatCurrency(open)}</button>`
+      <button class="primary bz-green" type="button" data-modal-action="submit-payment" data-id="${tableID}" ${open > 0.004 && method && activeCashDay() && !(bzIsInvoice(method) && !companies.length) ? "" : "disabled"}>Kassieren</button>`
   });
 }
 
@@ -4511,7 +4567,7 @@ function bzDeviceID() {
   return id;
 }
 
-async function bzRecordSale({ source, sourceName, lineItems, gross, tip, method, extraPatch }) {
+async function bzRecordSale({ source, sourceName, lineItems, gross, tip, method, extraPatch, paymentExtra = {} }) {
   const cashDay = activeCashDay();
   const receiptID = uuid();
   const paymentID = uuid();
@@ -4523,7 +4579,7 @@ async function bzRecordSale({ source, sourceName, lineItems, gross, tip, method,
   const payment = {
     id: paymentID, amount: gross + tip, methodID: method.id, methodName: method.name,
     source, sourceName, createdBy: app.workspace.displayName || "", voucherCode: "", note: "",
-    saleAmount: gross, tipAmount: tip, createdAt: now
+    saleAmount: gross, tipAmount: tip, createdAt: now, ...paymentExtra
   };
   const receipt = {
     id: receiptID,
@@ -4553,33 +4609,61 @@ async function bzRecordSale({ source, sourceName, lineItems, gross, tip, method,
 
 async function submitPayment(tableID) {
   if (blockOperationalAction() || app.paying) return;
+  bzReadPayDraft();
   const table = app.data.tables.find((item) => item.id === tableID);
-  const method = bzPayMethods().find((m) => m.id === app.payMethodID);
-  const gross = Math.round(tableRemainingBalance(tableID) * 100) / 100;
-  if (!table || !method || gross <= 0 || !activeCashDay()) return;
-  const tip = Math.max(0, Math.round(Number(String($("pay-tip")?.value || "0").replace(",", ".")) * 100) / 100 || 0);
+  const method = bzPayMethods(true).find((m) => m.id === app.payMethodID);
+  const open = Math.round(tableRemainingBalance(tableID) * 100) / 100;
+  const gross = bzParseMoney(app.payDraft?.amount ?? open);
+  if (!table || !method || open <= 0 || !activeCashDay()) return;
+  if (gross <= 0 || gross > open + 0.004) { toast("Betrag prüfen", "Betrag muss zwischen 0,01 und dem offenen Betrag liegen.", "error"); return; }
+  const tip = (bzIsVoucher(method) || bzIsInvoice(method)) ? 0 : Math.max(0, bzParseMoney(app.payDraft?.tip));
+  const paymentExtra = {};
+  let vouchers = null;
+  if (bzIsVoucher(method)) {
+    const voucher = bzFindVoucher(app.payDraft?.voucher, gross);
+    if (!voucher) { toast("Gutschein", "Gutschein ungültig oder Restwert zu niedrig.", "error"); return; }
+    vouchers = structuredClone(app.data.vouchers);
+    const v = vouchers.find((item) => item.id === voucher.id);
+    v.remainingBalance = Math.round((Number(v.remainingBalance) - gross) * 100) / 100;
+    if (v.remainingBalance <= 0.004) { v.remainingBalance = 0; v.isActive = false; }
+    paymentExtra.voucherCode = String(voucher.code).toUpperCase();
+  }
+  if (bzIsInvoice(method)) {
+    const company = (app.data.companies || []).find((c) => c.id === app.payDraft?.company) || (app.data.companies || [])[0];
+    if (!company) return;
+    Object.assign(paymentExtra, { companyID: company.id, companyName: company.name, isInvoicePaid: false });
+  }
+  const isFull = Math.abs(gross - open) < 0.005;
   const name = table.number ? `${table.name} · ${table.number}` : table.name;
-  const lineItems = [{ id: uuid(), name: `Zahlung ${name}`, quantity: 1, unitPrice: gross, taxRate: 0, itemKind: "product" }];
+  const lineItems = [{ id: uuid(), name: `${isFull ? "Zahlung" : "Teilzahlung"} ${name}`, quantity: 1, unitPrice: gross, taxRate: 0, itemKind: "product" }];
   if (tip > 0) lineItems.push({ id: uuid(), name: "Trinkgeld", quantity: 1, unitPrice: tip, taxRate: 0, itemKind: "product" });
-  const tables = structuredClone(app.data.tables);
-  const t = tables.find((item) => item.id === tableID);
-  t.guests = 0; t.status = "reinigen"; t.statusChangedAt = swiftDate();
-  const reservations = structuredClone(app.data.reservations);
-  reservations.forEach((item) => { if (item.tableID === tableID && item.status === "Platziert") item.status = "Abgeschlossen"; });
+  const paidAmounts = { ...(app.data.tablePaidAmounts || {}) };
+  let extraPatch;
+  if (isFull) {
+    const tables = structuredClone(app.data.tables);
+    const t = tables.find((item) => item.id === tableID);
+    t.guests = 0; t.status = "reinigen"; t.statusChangedAt = swiftDate();
+    const reservations = structuredClone(app.data.reservations);
+    reservations.forEach((item) => { if (item.tableID === tableID && item.status === "Platziert") item.status = "Abgeschlossen"; });
+    delete paidAmounts[tableID];
+    extraPatch = {
+      tables, reservations,
+      tableOrders: { ...(app.data.tableOrders || {}), [tableID]: [] },
+      tableSaleItems: { ...(app.data.tableSaleItems || {}), [tableID]: [] },
+      tableRevenue: { ...(app.data.tableRevenue || {}), [tableID]: 0 },
+      tablePaidAmounts: paidAmounts
+    };
+  } else {
+    paidAmounts[tableID] = Math.round((Number(paidAmounts[tableID] || 0) + gross) * 100) / 100;
+    extraPatch = { tablePaidAmounts: paidAmounts };
+  }
+  if (vouchers) extraPatch.vouchers = vouchers;
   const button = document.querySelector('[data-modal-action="submit-payment"]');
   if (button) { button.disabled = true; button.textContent = "Wird signiert …"; }
   app.paying = true;
   try {
-    const receipt = await bzRecordSale({
-      source: "Tisch", sourceName: name, lineItems, gross, tip, method,
-      extraPatch: {
-        tables, reservations,
-        tableOrders: { ...(app.data.tableOrders || {}), [tableID]: [] },
-        tableSaleItems: { ...(app.data.tableSaleItems || {}), [tableID]: [] },
-        tableRevenue: { ...(app.data.tableRevenue || {}), [tableID]: 0 }
-      }
-    });
-    if (receipt) await bzShowReceipt(receipt, tableID);
+    const receipt = await bzRecordSale({ source: "Tisch", sourceName: name, lineItems, gross, tip, method, extraPatch, paymentExtra });
+    if (receipt) { app.payDraft = null; await bzShowReceipt(receipt, isFull ? tableID : null); }
     else if (button) { button.disabled = false; button.textContent = "Erneut versuchen"; }
   } finally {
     app.paying = false;
@@ -6173,7 +6257,12 @@ function handleModalClick(event) {
   if (action === "submit-order") submitOrder();
   if (action === "print-table-qr") printTableQrCodes();
   if (action === "pay") openPayment(id);
+  if (action === "pay-fill") {
+    const input = $("pay-amount");
+    if (input) input.value = target.dataset.value;
+  }
   if (action === "pay-method") {
+    bzReadPayDraft();
     app.payMethodID = id;
     if (target.dataset.table === "counter") openCounterCheckout(); else openPayment(target.dataset.table);
   }
