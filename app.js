@@ -1114,12 +1114,79 @@ function navButton(route, mobile = false) {
   `;
 }
 
+const NAV_TREE = [
+  { id: "overview" },
+  { id: "tables" },
+  { id: "orders", children: ["pickup", "counter"] },
+  { id: "reservations", children: ["availability", "guests"] },
+  { id: "products", children: ["stations"] },
+  { section: "Wachstum" },
+  { id: "vouchers" },
+  { id: "reviews" },
+  { id: "extensions" },
+  { section: "Team" },
+  { id: "team", children: ["shifts"] },
+  { id: "chat" },
+  { section: "Finanzen" },
+  { id: "payments" },
+  { id: "analytics", children: ["reports"] },
+  { id: "inbox" },
+  { id: "settings" }
+];
+
+function shopifyNav(allowed) {
+  const byId = Object.fromEntries(allowed.map((r) => [r.id, r]));
+  const used = new Set();
+  const item = (route, child = false) => {
+    const count = routeCount(route);
+    return `<button class="nav-button ${child ? "nav-child" : ""} ${app.route === route.id ? "selected" : ""}" type="button" data-route="${route.id}" aria-current="${app.route === route.id ? "page" : "false"}">
+      ${child ? "" : bzIcon(BZ_ROUTE_ICONS[route.id] || "grid", "nav-ic")}
+      <span class="nav-label">${escapeHTML(route.title)}</span>
+      ${count ? `<span class="nav-count">${count}</span>` : ""}</button>`;
+  };
+  let html = "", pendingSection = "";
+  for (const node of NAV_TREE) {
+    if (node.section) { pendingSection = node.section; continue; }
+    const route = byId[node.id];
+    const kids = (node.children || []).map((id) => byId[id]).filter(Boolean);
+    if (!route && !kids.length) continue;
+    if (pendingSection) { html += `<p class="nav-section">${escapeHTML(pendingSection)}</p>`; pendingSection = ""; }
+    const head = route || kids[0];
+    used.add(head.id); kids.forEach((k) => used.add(k.id));
+    html += item(head);
+    const open = kids.some((k) => k.id === app.route) || app.route === head.id;
+    if (kids.length && open) html += `<div class="nav-sub">${kids.filter((k) => k !== head).map((k) => item(k, true)).join("")}</div>`;
+  }
+  const rest = allowed.filter((r) => !used.has(r.id));
+  if (rest.length) html += `<p class="nav-section">Weitere</p>` + rest.map((r) => item(r)).join("");
+  return html;
+}
+
+function openNavSearch() {
+  const all = roleRouteList();
+  openModal({
+    title: "Suchen",
+    body: `<input id="nav-search-input" class="nav-search-field" type="search" placeholder="Seite suchen" autocomplete="off">
+      <div id="nav-search-results">${moreMenuList(all)}</div>`
+  });
+  const input = $("nav-search-input");
+  input?.focus();
+  input?.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    $("nav-search-results").innerHTML = moreMenuList(all.filter((r) => r.title.toLowerCase().includes(q)));
+  });
+}
+document.addEventListener("click", (event) => { if (event.target.closest("#sidebar-search")) openNavSearch(); });
+document.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && app.workspace) { event.preventDefault(); openNavSearch(); }
+});
+
 function buildNavigation() {
   const allowed = roleRouteList();
   const core = CORE_NAV_ROUTES.map((id) => allowed.find((route) => route.id === id)).filter(Boolean);
   const tucked = allowed.filter((route) => !core.some((item) => item.id === route.id));
   const desktopItems = tucked.length ? [...core, { id: "more-desktop", title: "Mehr", roles: [] }] : core;
-  $("desktop-navigation").innerHTML = desktopItems.map((route) => navButton(route)).join("");
+  $("desktop-navigation").innerHTML = shopifyNav(allowed);
   const preferred = ["overview", "tables", "orders", "reservations", "shifts"];
   const mobileRoutes = preferred
     .map((id) => allowed.find((route) => route.id === id))

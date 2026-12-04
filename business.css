@@ -471,3 +471,13 @@ body[data-bz-route="overview"] .view { padding: 0 !important; width: 100%; max-w
 .bz-amountrow { display: flex; gap: 8px; align-items: center; }
 .bz-amountrow input { flex: 1; min-width: 0; }
 .bz-amountrow button { flex: none; padding: 10px 12px; }
+
+/* ---------- Seitenleiste im Shopify-Stil: Abschnitte, Unterpunkte, Suche ---------- */
+.nav-search { display: flex; align-items: center; justify-content: space-between; width: 100%; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--bz-line); border-radius: 12px; background: #faf8f4; color: var(--bz-muted); font: inherit; font-size: 14px; cursor: pointer; }
+.nav-search:hover { background: #f3efe8; }
+.nav-search kbd { font: inherit; font-size: 12px; color: var(--bz-muted); background: #fff; border: 1px solid var(--bz-line); border-radius: 6px; padding: 1px 6px; }
+.nav-section { margin: 18px 0 4px; padding: 0 12px; font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--bz-muted); }
+.nav-sub { display: grid; gap: 1px; margin: 1px 0 4px 21px; padding-left: 10px; border-left: 1.5px solid var(--bz-line); }
+.sidebar .nav-button.nav-child { min-height: 36px !important; padding-left: 12px; font-weight: 550; font-size: 14px; border-radius: 10px !important; }
+.sidebar .nav-button.nav-child.selected { background: #e4eeea !important; }
+.nav-search-field { width: 100%; padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--bz-line); border-radius: 12px; font: inherit; font-size: 16px; }
