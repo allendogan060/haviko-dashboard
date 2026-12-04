@@ -4644,7 +4644,7 @@ async function submitPayment(tableID) {
     const t = tables.find((item) => item.id === tableID);
     t.guests = 0; t.status = "reinigen"; t.statusChangedAt = swiftDate();
     const reservations = structuredClone(app.data.reservations);
-    reservations.forEach((item) => { if (item.tableID === tableID && item.status === "Platziert") item.status = "Abgeschlossen"; });
+    reservations.forEach((item) => { if (item.tableID === tableID && item.status === "Platziert") item.status = "Beendet"; });
     delete paidAmounts[tableID];
     extraPatch = {
       tables, reservations,
@@ -4675,7 +4675,7 @@ async function bzShowReceipt(receipt, tableID = null) {
   let url = "";
   if (config.enabled !== false) {
     try {
-      const guest = tableID ? app.data.reservations.find((item) => item.tableID === tableID && ["Platziert", "Abgeschlossen"].includes(item.status) && item.email) : null;
+      const guest = tableID ? app.data.reservations.find((item) => item.tableID === tableID && ["Platziert", "Beendet", "Abgeschlossen"].includes(item.status) && item.email) : null;
       const booking = app.data.onlineBookingConfiguration?.restaurant || {};
       const token = await rpc("publish_public_receipt", {
         p_restaurant_id: app.workspace.restaurantId,
