@@ -99,6 +99,7 @@ const routes = [
   { id: "orders", title: "Bestellungen", roles: ["restaurant_manager", "management", "service", "kitchen", "bar"] },
   { id: "counter", title: "Theke", roles: ["restaurant_manager", "management", "service"] },
   { id: "vouchers", title: "Gutscheine", roles: ["restaurant_manager", "management", "service"] },
+  { id: "pickup", title: "Online-Bestellungen", roles: ["restaurant_manager", "management"] },
   { id: "reservations", title: "Reservierungen", roles: ["restaurant_manager", "management", "service"] },
   { id: "availability", title: "Verfügbarkeit", roles: ["restaurant_manager", "management"] },
   { id: "guests", title: "Gästeregister", roles: ["restaurant_manager", "management", "service"] },
@@ -121,6 +122,7 @@ const routeSlugs = {
   orders: "bestellungen",
   counter: "theke",
   vouchers: "gutscheine",
+  pickup: "online-bestellungen",
   reservations: "reservierungen",
   availability: "verfuegbarkeit",
   guests: "gaesteregister",
@@ -1184,6 +1186,7 @@ function render() {
     case "inbox": renderInbox(); break;
     case "stations": renderStations(); break;
     case "payments": renderPayments(); break;
+    case "pickup": renderPickup(); break;
     case "settings": renderSettings(); break;
     default: renderOverview();
   }
@@ -1448,7 +1451,7 @@ function bzChart(days) {
 }
 
 const BZ_ROUTE_ICONS = {
-  overview: "home", tables: "table", orders: "tray", counter: "tag", vouchers: "gift", reservations: "calendar",
+  overview: "home", tables: "table", orders: "tray", counter: "tag", vouchers: "gift", pickup: "bag", reservations: "calendar",
   availability: "clock", guests: "card", products: "box", team: "team", shifts: "clock", chat: "chat",
   analytics: "chart", reviews: "star", reports: "report", inbox: "bell", stations: "flame", payments: "card", settings: "gear",
   more: "menu", "more-desktop": "menu"
@@ -1458,6 +1461,7 @@ const BZ_ICONS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',
+  bag: '<path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 016 0v2"/>',
   tray: '<path d="M3 13l3-8h12l3 8v6a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><path d="M3 13h5l1 2h6l1-2h5"/>',
   tag: '<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="8" cy="8" r="1.5"/>',
   gift: '<rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8M12 8v13M12 8c-2-4-6-4-6-1s6 1 6 1zm0 0c2-4 6-4 6-1s-6 1-6 1z"/>',
@@ -4080,6 +4084,111 @@ document.addEventListener("change", (event) => {
   if (el) handlePaymentsAction(el);
 });
 
+const PICKUP_STATUS = { pending: "Wartet auf Bestätigung", accepted: "Angenommen", preparing: "In Zubereitung", ready: "Abholbereit", completed: "Abgeschlossen", rejected: "Abgelehnt", cancelled: "Storniert" };
+
+async function loadPickup(render = true) {
+  if (!app.workspace?.restaurantId) return;
+  try {
+    app.pickup = await rpc("direct_pickup_manager", { p_restaurant_id: app.workspace.restaurantId });
+    app.pickupError = null;
+  } catch {
+    app.pickupError = "Online-Bestellungen konnten nicht geladen werden.";
+  }
+  if (render && app.route === "pickup") renderPickup();
+}
+
+function pickupOrders() { return Array.isArray(app.pickup) ? app.pickup : (app.pickup?.orders || []); }
+
+function renderPickup() {
+  if (app.pickup === undefined) { app.pickup = null; loadPickup(); }
+  const orders = pickupOrders();
+  const prep = app.pickupPrep || app.pickup?.default_prep_minutes || 20;
+  const stages = [
+    ["pending", "Neu", ["pending"]],
+    ["working", "In Zubereitung", ["accepted", "preparing"]],
+    ["ready", "Abholbereit", ["ready"]],
+    ["done", "Abgeschlossen", ["completed", "rejected", "cancelled"]]
+  ];
+  const card = (o) => {
+    const delivery = o.fulfillment === "delivery";
+    const addr = delivery ? [o.delivery_street, [o.delivery_postal_code, o.delivery_city].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
+    const paid = o.payment_status === "paid";
+    const items = (o.items || []).map((l) => `${Number(l.quantity)}× ${escapeHTML(l.name)}`).join(", ");
+    let actions = "";
+    if (o.status === "pending") actions = `<button class="primary" type="button" data-pickup="accepted" data-id="${o.id}">Annehmen</button><button class="secondary" type="button" data-pickup="rejected" data-id="${o.id}">Ablehnen</button>`;
+    else if (o.status === "accepted" || o.status === "preparing") actions = `<button class="primary" type="button" data-pickup="ready" data-id="${o.id}">${delivery ? "Bereit für Fahrer" : "Abholbereit melden"}</button>`;
+    else if (o.status === "ready") actions = `<button class="primary" type="button" data-pickup="checkout" data-id="${o.id}">${paid ? "Übergeben · Beleg erstellen" : `${money(o.amount)} kassieren`}</button>${!paid && !o.checkout_method ? `<button class="secondary" type="button" data-pickup="cancelled" data-id="${o.id}">Stornieren</button>` : ""}`;
+    return `<article class="compact-row no-icon" style="align-items:flex-start;flex-wrap:wrap;gap:10px">
+      <div class="activity-copy"><strong>${escapeHTML(o.customer_name || "Gast")} · ${money(o.amount)}</strong>
+        <span>${items}</span>
+        <span>${delivery ? `Lieferung${addr ? ` · ${escapeHTML(addr)}` : ""}` : "Abholung"}${o.customer_phone ? ` · ${escapeHTML(o.customer_phone)}` : ""}</span>
+        ${o.customer_note ? `<span>Notiz: ${escapeHTML(o.customer_note)}</span>` : ""}
+        ${Number(o.points_discount) > 0 ? `<span>Haviko Punkte: −${money(o.points_discount)}</span>` : ""}</div>
+      <span class="badge ${paid ? "green" : ""}">${paid ? "Online bezahlt" : escapeHTML(PICKUP_STATUS[o.status] || o.status)}</span>
+      <div class="row-actions">${actions}</div></article>`;
+  };
+  $("view").innerHTML = `
+    <div class="page-tools"><div><h2>Online-Bestellungen</h2><p>Abholung und Lieferung aus dem Gastportal.</p></div>
+      <label class="field-hint">Zubereitung <select id="pickup-prep">${[10, 15, 20, 25, 30, 45, 60].map((m) => `<option ${m === prep ? "selected" : ""}>${m}</option>`).join("")}</select> Min.</label></div>
+    ${app.pickupError ? `<p class="field-hint">${escapeHTML(app.pickupError)}</p>` : ""}
+    ${stages.map(([id, title, list]) => {
+      const rows = orders.filter((o) => list.includes(o.status));
+      return `<section class="section"><header class="section-header"><h2>${title}</h2><span class="badge">${rows.length}</span></header><div class="section-body compact-list">${rows.length ? rows.map(card).join("") : `<p class="field-hint">Keine Bestellungen.</p>`}</div></section>`;
+    }).join("")}`;
+}
+
+async function pickupAction(button) {
+  const id = button.dataset.id, act = button.dataset.pickup;
+  const order = pickupOrders().find((o) => o.id === id);
+  if (!order || app.pickupBusy) return;
+  app.pickupBusy = true; button.disabled = true;
+  const restaurantId = app.workspace.restaurantId;
+  try {
+    if (act === "checkout") {
+      if (blockOperationalAction()) return;
+      if (Number(order.points_discount) > 0) { toast("Punkte-Rabatt", "Bestellungen mit Haviko-Punkten bitte in der App kassieren.", "error"); return; }
+      const paid = order.payment_status === "paid";
+      const methods = bzPayMethods(false).filter((m) => m.kind === "Bar" || m.kind === "Karte");
+      const method = paid ? (methods.find((m) => m.name === order.checkout_method) || activePaymentMethods().find((m) => m.name === order.checkout_method) || methods[0])
+        : methods.find((m) => !order.checkout_method || m.name === order.checkout_method);
+      if (!method) { toast("Zahlungsart", "Keine passende Zahlungsart aktiv.", "error"); return; }
+      const items = [];
+      for (const line of order.items || []) {
+        const product = (app.data.products || []).find((p) => p.id === line.id);
+        if (!product) { toast("Kasse", "Positionen konnten der Kasse nicht zugeordnet werden. Bitte in der App kassieren.", "error"); return; }
+        items.push({ id: uuid(), name: line.name, quantity: Number(line.quantity), unitPrice: Number(line.unit_price), taxRate: Number(product.taxRate ?? 0), itemKind: "product" });
+      }
+      const fee = order.fulfillment === "delivery" ? Number(order.delivery_fee || 0) : 0;
+      if (fee > 0) items.push({ id: uuid(), name: "Liefergebühr", quantity: 1, unitPrice: fee, taxRate: 19, itemKind: "product" });
+      const chosen = await rpc("prepare_pickup_checkout", { p_restaurant_id: restaurantId, p_order_id: id, p_method: method.name });
+      if (chosen !== method.name) { toast("Zahlungsart", "Die Bestellung wird mit einer anderen Zahlungsart abgeschlossen.", "error"); return; }
+      const receipt = await bzRecordSale({ source: "Theke", sourceName: order.fulfillment === "delivery" ? "Online-Lieferung" : "Online-Abholung", lineItems: items, gross: Number(order.amount), tip: 0, method, extraPatch: {}, fixedID: id });
+      if (!receipt) return;
+      await rpc("finalize_pickup_checkout", { p_restaurant_id: restaurantId, p_order_id: id });
+    } else {
+      await rpc("advance_direct_pickup_order", { p_restaurant_id: restaurantId, p_order_id: id, p_expected: order.status, p_next: act, p_prep_minutes: Number(app.pickupPrep || app.pickup?.default_prep_minutes || 20) });
+      if (act === "rejected" && order.payment_status === "paid") {
+        try { await fetch(`${SUPABASE_URL}/functions/v1/stripe-pay`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ action: "order_refund", restaurantID: restaurantId, orderID: id }) }); } catch {}
+      }
+    }
+    toast("Gespeichert", "Bestellung wurde aktualisiert.");
+  } catch (error) {
+    toast("Online-Bestellung", error.message || "Aktion fehlgeschlagen.", "error");
+  } finally {
+    app.pickupBusy = false;
+    await loadPickup();
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const el = event.target.closest("button[data-pickup]");
+  if (el) pickupAction(el);
+});
+document.addEventListener("change", (event) => {
+  if (event.target.id === "pickup-prep") app.pickupPrep = Number(event.target.value);
+});
+setInterval(() => { if (app.route === "pickup" && !app.pickupBusy) loadPickup(); }, 10000);
+
 function renderSettings() {
   const tab = SETTINGS_TABS.some((item) => item.id === app.settingsTab) ? app.settingsTab : "restaurant";
   const panels = {
@@ -4670,10 +4779,10 @@ function bzDeviceID() {
   return id;
 }
 
-async function bzRecordSale({ source, sourceName, lineItems, gross, tip, method, extraPatch, paymentExtra = {} }) {
+async function bzRecordSale({ source, sourceName, lineItems, gross, tip, method, extraPatch, paymentExtra = {}, fixedID = null }) {
   const cashDay = activeCashDay();
-  const receiptID = uuid();
-  const paymentID = uuid();
+  const receiptID = fixedID || uuid();
+  const paymentID = fixedID || uuid();
   const signed = await bzSignFiscalSale({ receiptID, paymentID, items: lineItems, gross: gross + tip, tip, method, source, sourceName, cashDay });
   const r = signed.remote || {};
   const year = new Date().getFullYear();
