@@ -481,3 +481,8 @@ body[data-bz-route="overview"] .view { padding: 0 !important; width: 100%; max-w
 .sidebar .nav-button.nav-child { min-height: 36px !important; padding-left: 12px; font-weight: 550; font-size: 14px; border-radius: 10px !important; }
 .sidebar .nav-button.nav-child.selected { background: #e4eeea !important; }
 .nav-search-field { width: 100%; padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--bz-line); border-radius: 12px; font: inherit; font-size: 16px; }
+
+.sidebar .nav-button.par .chev { margin-left: auto; width: 16px; height: 16px; flex: none; color: var(--bz-muted); transition: transform .15s; }
+.sidebar .nav-button.par.open .chev { transform: rotate(90deg); }
+.sidebar .nav-button .nav-count + .chev { margin-left: 6px; }
+.nav-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bz-action); flex: none; }

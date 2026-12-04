@@ -113,6 +113,7 @@ const routes = [
   { id: "inbox", title: "Postfach", roles: ["restaurant_manager", "management"] },
   { id: "stations", title: "Stationen", roles: ["restaurant_manager"] },
   { id: "payments", title: "Zahlungen", roles: ["restaurant_manager"] },
+  { id: "extensions", title: "Erweiterungen", roles: ["restaurant_manager"] },
   { id: "settings", title: "Einstellungen", roles: ["restaurant_manager"] }
 ];
 
@@ -136,6 +137,7 @@ const routeSlugs = {
   inbox: "postfach",
   stations: "stationen",
   payments: "zahlungen",
+  extensions: "erweiterungen",
   settings: "einstellungen"
 };
 
@@ -1119,48 +1121,75 @@ const NAV_TREE = [
   { id: "tables" },
   { id: "orders", children: ["pickup", "counter"] },
   { id: "reservations", children: ["availability", "guests"] },
+  { section: "Angebot" },
   { id: "products", children: ["stations"] },
-  { section: "Wachstum" },
   { id: "vouchers" },
-  { id: "reviews" },
-  { id: "extensions" },
+  { id: "extensions", dynamic: true },
   { section: "Team" },
   { id: "team", children: ["shifts"] },
   { id: "chat" },
+  { section: "Auswertung" },
+  { id: "analytics", children: ["reports"] },
+  { id: "reviews" },
+  { id: "inbox" },
   { section: "Finanzen" },
   { id: "payments" },
-  { id: "analytics", children: ["reports"] },
-  { id: "inbox" },
   { id: "settings" }
 ];
 
+function activeExtensionKids() {
+  const kids = [];
+  if (extensionActive("promotions")) kids.push({ id: "extensions", ext: "promotions", title: "Gutscheine und Rabatte" });
+  if (extensionActive("ads")) kids.push({ id: "extensions", ext: "ads", title: "Anzeigen" });
+  return kids;
+}
+
 function shopifyNav(allowed) {
+  if (app.ext && !app.ext.loaded && !app.extLoading && allowed.some((r) => r.id === "extensions")) {
+    app.extLoading = true;
+    Promise.resolve(loadExtensions()).finally(() => { app.extLoading = false; buildNavigation(); });
+  }
   const byId = Object.fromEntries(allowed.map((r) => [r.id, r]));
   const used = new Set();
-  const item = (route, child = false) => {
-    const count = routeCount(route);
-    return `<button class="nav-button ${child ? "nav-child" : ""} ${app.route === route.id ? "selected" : ""}" type="button" data-route="${route.id}" aria-current="${app.route === route.id ? "page" : "false"}">
-      ${child ? "" : bzIcon(BZ_ROUTE_ICONS[route.id] || "grid", "nav-ic")}
-      <span class="nav-label">${escapeHTML(route.title)}</span>
-      ${count ? `<span class="nav-count">${count}</span>` : ""}</button>`;
+  const item = (route, opts = {}) => {
+    const count = opts.child ? 0 : routeCount(route);
+    const title = opts.title || route.title;
+    const selected = opts.ext ? (app.route === "extensions" && app.extFocus === opts.ext) : app.route === route.id && !(route.id === "extensions" && app.extFocus && !opts.top);
+    const chevron = opts.expandable ? `<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>` : "";
+    return `<button class="nav-button ${opts.child ? "nav-child" : ""} ${opts.expandable ? "par" : ""} ${opts.open ? "open" : ""} ${selected ? "selected" : ""}" type="button" data-route="${route.id}" ${opts.ext ? `data-ext-focus="${opts.ext}"` : ""} ${opts.expandable ? `data-nav-toggle="${route.id}"` : ""}>
+      ${opts.child ? (opts.ext ? `<span class="nav-dot"></span>` : "") : bzIcon(BZ_ROUTE_ICONS[route.id] || "grid", "nav-ic")}
+      <span class="nav-label">${escapeHTML(title)}</span>
+      ${count ? `<span class="nav-count">${count}</span>` : ""}${chevron}</button>`;
   };
+  app.navOpen = app.navOpen || new Set(JSON.parse(localStorage.getItem("haviko.nav.open") || "[]"));
   let html = "", pendingSection = "";
   for (const node of NAV_TREE) {
     if (node.section) { pendingSection = node.section; continue; }
     const route = byId[node.id];
-    const kids = (node.children || []).map((id) => byId[id]).filter(Boolean);
-    if (!route && !kids.length) continue;
+    if (!route) continue;
+    const kids = node.dynamic ? activeExtensionKids() : (node.children || []).map((id) => byId[id]).filter(Boolean);
     if (pendingSection) { html += `<p class="nav-section">${escapeHTML(pendingSection)}</p>`; pendingSection = ""; }
-    const head = route || kids[0];
-    used.add(head.id); kids.forEach((k) => used.add(k.id));
-    html += item(head);
-    const open = kids.some((k) => k.id === app.route) || app.route === head.id;
-    if (kids.length && open) html += `<div class="nav-sub">${kids.filter((k) => k !== head).map((k) => item(k, true)).join("")}</div>`;
+    used.add(route.id); kids.forEach((k) => used.add(k.id));
+    const open = kids.length > 0 && (app.navOpen.has(route.id) || kids.some((k) => k.id === app.route) || (node.dynamic && app.route === "extensions"));
+    html += item(route, { expandable: kids.length > 0, open, top: true });
+    if (open) html += `<div class="nav-sub">${kids.map((k) => node.dynamic ? item(byId.extensions, { child: true, ext: k.ext, title: k.title }) : item(k, { child: true })).join("")}</div>`;
   }
   const rest = allowed.filter((r) => !used.has(r.id));
   if (rest.length) html += `<p class="nav-section">Weitere</p>` + rest.map((r) => item(r)).join("");
   return html;
 }
+
+document.addEventListener("click", (event) => {
+  const nb = event.target.closest("#desktop-navigation .nav-button");
+  if (!nb) return;
+  app.extFocus = nb.dataset.extFocus || null;
+  const id = nb.dataset.navToggle;
+  if (id) {
+    app.navOpen = app.navOpen || new Set();
+    if (app.route === id && app.navOpen.has(id)) app.navOpen.delete(id); else app.navOpen.add(id);
+    try { localStorage.setItem("haviko.nav.open", JSON.stringify([...app.navOpen])); } catch {}
+  }
+}, true);
 
 function openNavSearch() {
   const all = roleRouteList();
@@ -1253,6 +1282,7 @@ function render() {
     case "inbox": renderInbox(); break;
     case "stations": renderStations(); break;
     case "payments": renderPayments(); break;
+    case "extensions": renderExtensions(); break;
     case "pickup": renderPickup(); break;
     case "settings": renderSettings(); break;
     default: renderOverview();
@@ -1520,7 +1550,7 @@ function bzChart(days) {
 const BZ_ROUTE_ICONS = {
   overview: "home", tables: "table", orders: "tray", counter: "tag", vouchers: "gift", pickup: "bag", reservations: "calendar",
   availability: "clock", guests: "card", products: "box", team: "team", shifts: "clock", chat: "chat",
-  analytics: "chart", reviews: "star", reports: "report", inbox: "bell", stations: "flame", payments: "card", settings: "gear",
+  analytics: "chart", reviews: "star", reports: "report", inbox: "bell", stations: "flame", payments: "card", extensions: "puzzle", settings: "gear",
   more: "menu", "more-desktop": "menu"
 };
 const BZ_ICONS = {
@@ -2306,6 +2336,187 @@ async function saveVoucherSettings() {
     usesSeparator: $("voucher-separator")?.checked !== false
   };
   if (await savePatch({ voucherConfiguration: configuration }, "Gutscheinformat wurde gespeichert.")) closeModal();
+}
+
+// ---------- Erweiterungen: Gutscheine und Rabatte, Anzeigen (gleicher Stand wie in der App) ----------
+
+const EXTENSION_CARDS = [
+  { id: "promotions", title: "Gutscheine und Rabatte", icon: "tag", summary: "Rabatt-Abzeichen im Gastportal und Gutscheincodes für Online-Bestellungen." },
+  { id: "ads", title: "Anzeigen", icon: "star", summary: "Weiter oben im Gastportal. Keine Grundgebühr, nur Provision auf Bestellungen über die Anzeige." }
+];
+
+app.ext = app.ext || { promo: null, coupons: [], summary: null, loaded: false };
+
+async function loadExtensions() {
+  const restaurantID = app.workspace?.restaurantId;
+  if (!restaurantID) return;
+  try {
+    const [promo, coupons, summary] = await Promise.all([
+      rpc("get_restaurant_promotions", { p_restaurant_id: restaurantID }),
+      rpc("list_restaurant_coupons", { p_restaurant_id: restaurantID }),
+      rpc("ad_orders_summary", { p_restaurant_id: restaurantID, p_days: 30 })
+    ]);
+    app.ext = { promo, coupons: coupons || [], summary, loaded: true };
+  } catch (error) {
+    app.ext.loaded = true;
+    toast("Erweiterungen", "Der Stand konnte nicht geladen werden.", "error");
+  }
+  if (app.route === "extensions") renderExtensions();
+}
+
+async function saveExtensionPromo(patch, message) {
+  const restaurantID = app.workspace?.restaurantId;
+  const next = { ...app.ext.promo, ...patch };
+  try {
+    await rpc("save_restaurant_promotions", {
+      p_restaurant_id: restaurantID,
+      p_discount_enabled: !!next.discount_enabled,
+      p_discount_percent: Number(next.discount_percent) || 10,
+      p_ads_enabled: !!next.ads_enabled,
+      p_ads_radius_km: Number(next.ads_radius_km) || 15,
+      p_promotions_active: !!next.promotions_active,
+      p_ads_active: !!next.ads_active
+    });
+    app.ext.promo = next;
+    if (message) toast("Gespeichert", message);
+  } catch (error) {
+    toast("Nicht gespeichert", "Bitte versuche es erneut.", "error");
+  }
+  renderExtensions();
+}
+
+function extensionActive(id) {
+  return !!(id === "promotions" ? app.ext.promo?.promotions_active : app.ext.promo?.ads_active);
+}
+
+function renderExtensions() {
+  if (!app.ext.loaded) {
+    $("view").innerHTML = `<div class="page-tools"><div><h2>Erweiterungen</h2><p>Lade …</p></div></div>`;
+    loadExtensions();
+    return;
+  }
+  const promo = app.ext.promo || {};
+  const active = EXTENSION_CARDS.filter((card) => extensionActive(card.id));
+  const others = EXTENSION_CARDS.filter((card) => !extensionActive(card.id));
+  const card = (item, isActive) => `
+    <article class="section" style="display:flex;align-items:center;gap:14px;padding:16px">
+      <span class="bz-ricon" style="--rc:#0a8f70">${bzIcon(item.icon)}</span>
+      <div style="flex:1"><strong>${item.title}</strong><div style="color:var(--muted,#6c7471);font-size:13px">${item.summary}</div></div>
+      ${isActive
+        ? `<span class="badge">Aktiv</span><button class="secondary" type="button" data-action="ext-ask-deactivate" data-id="${item.id}">Deaktivieren</button>`
+        : `<button class="primary" type="button" data-action="ext-activate" data-id="${item.id}">Hinzufügen</button>`}
+    </article>`;
+  const percent = Number(app.ext.summary?.commission_percent ?? promo.ads_commission_percent ?? 5);
+  const coupons = app.ext.coupons || [];
+  $("view").innerHTML = `
+    <div class="page-tools"><div><h2>Erweiterungen</h2><p>Hinzufügen schaltet eine Funktion nur frei, es wird nichts installiert. Weitere Erweiterungen verwaltest du in der Haviko-App.</p></div></div>
+    ${active.length ? `<h3 style="margin:8px 0">Aktiv</h3>${active.map((item) => card(item, true)).join("")}` : ""}
+    ${others.length ? `<h3 style="margin:16px 0 8px">Verfügbar</h3>${others.map((item) => card(item, false)).join("")}` : ""}
+    ${extensionActive("promotions") ? `
+    <section class="section" style="padding:18px;margin-top:16px">
+      <header class="section-header"><h2>Gutscheine und Rabatte</h2></header>
+      <label class="check-row"><input type="checkbox" data-action="ext-toggle-discount" ${promo.discount_enabled ? "checked" : ""}><span>Rabatt im Gastportal anzeigen (gilt automatisch bei Online-Bestellungen)</span></label>
+      <label class="field" style="max-width:220px"><span>Rabatt in %</span><input id="ext-discount-percent" type="number" min="1" max="90" value="${Number(promo.discount_percent || 10)}"></label>
+      <button class="secondary" type="button" data-action="ext-save-discount">Rabatt speichern</button>
+      <h3 style="margin:22px 0 8px">Gutscheincodes</h3>
+      ${coupons.length ? `<table class="data-table"><thead><tr><th>Code</th><th>Vorteil</th><th>Gültig bis</th><th>Eingelöst</th><th>Status</th><th></th></tr></thead><tbody>
+        ${coupons.map((c) => `<tr><td><strong>${escapeHTML(c.code)}</strong></td><td>${c.kind === "percent" ? `${Number(c.value)} %` : formatCurrency(Number(c.value))}</td><td>${c.valid_until ? formatDate(c.valid_until, { day: "2-digit", month: "2-digit", year: "numeric" }) : "unbegrenzt"}</td><td>${c.uses}${c.max_uses ? ` / ${c.max_uses}` : ""}</td><td>${c.is_active ? "Aktiv" : "Aus"}</td><td><button class="secondary" type="button" data-action="ext-edit-coupon" data-id="${c.id}">Bearbeiten</button> <button class="secondary" type="button" data-action="ext-delete-coupon" data-id="${c.id}">Löschen</button></td></tr>`).join("")}
+      </tbody></table>` : `<p>Noch keine Gutscheincodes.</p>`}
+      <button class="primary" type="button" data-action="ext-edit-coupon" data-id="" style="margin-top:12px">Neuen Code erstellen</button>
+    </section>` : ""}
+    ${extensionActive("ads") ? `
+    <section class="section" style="padding:18px;margin-top:16px">
+      <header class="section-header"><h2>Anzeigen</h2></header>
+      <div class="metric-grid">
+        ${metric("Bestellungen über Anzeigen", String((app.ext.summary?.orders || []).length), "letzte 30 Tage")}
+        ${metric("Bestellwert", formatCurrency(Number(app.ext.summary?.order_total || 0)), "über Anzeigen")}
+        ${metric("Provision", formatCurrency(Number(app.ext.summary?.commission_total || 0)), `${percent} % vom Bestellwert`)}
+      </div>
+      <label class="check-row" style="margin-top:12px"><input type="checkbox" data-action="ext-toggle-ads" ${promo.ads_enabled ? "checked" : ""}><span>Weiter oben im Gastportal erscheinen (gekennzeichnet mit „Anzeige“)</span></label>
+      <label class="field" style="max-width:220px"><span>Umkreis in km</span><input id="ext-ads-radius" type="number" min="1" max="100" value="${Number(promo.ads_radius_km || 15)}"></label>
+      <button class="secondary" type="button" data-action="ext-save-ads">Umkreis speichern</button>
+      <p class="modal-note">Keine Grundgebühr. Haviko erhält ${percent} % vom Bestellwert jeder Online-Bestellung, die über deine Anzeige entsteht. Die Provision wird monatlich abgerechnet.</p>
+    </section>` : ""}
+  `;
+}
+
+function handleExtensionAction(action, data) {
+  const id = data.id;
+  if (action === "ext-activate") saveExtensionPromo(id === "promotions" ? { promotions_active: true } : { ads_active: true }, "Erweiterung hinzugefügt.");
+  if (action === "ext-ask-deactivate") {
+    const item = EXTENSION_CARDS.find((card) => card.id === id);
+    openModal({
+      eyebrow: "Erweiterungen",
+      title: `${item?.title || "Erweiterung"} deaktivieren?`,
+      body: `<p>Die Funktion wird ausgeblendet und im Gastportal nicht mehr angezeigt. Daten und Einstellungen bleiben erhalten.</p>`,
+      footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="ext-confirm-deactivate" data-id="${id}">Deaktivieren</button>`
+    });
+  }
+  if (action === "ext-toggle-discount") saveExtensionPromo({ discount_enabled: document.querySelector('[data-action="ext-toggle-discount"]').checked });
+  if (action === "ext-save-discount") saveExtensionPromo({ discount_percent: Math.max(1, Math.min(90, Number($("ext-discount-percent")?.value || 10))) }, "Rabatt gespeichert.");
+  if (action === "ext-toggle-ads") saveExtensionPromo({ ads_enabled: document.querySelector('[data-action="ext-toggle-ads"]').checked });
+  if (action === "ext-save-ads") saveExtensionPromo({ ads_radius_km: Math.max(1, Math.min(100, Number($("ext-ads-radius")?.value || 15))) }, "Umkreis gespeichert.");
+  if (action === "ext-edit-coupon") openExtensionCouponEditor(id);
+  if (action === "ext-delete-coupon") deleteExtensionCoupon(id);
+}
+
+async function confirmExtensionDeactivation(id) {
+  closeModal();
+  await saveExtensionPromo(id === "promotions"
+    ? { promotions_active: false, discount_enabled: false }
+    : { ads_active: false, ads_enabled: false }, "Erweiterung deaktiviert.");
+}
+
+function openExtensionCouponEditor(id) {
+  const coupon = (app.ext.coupons || []).find((item) => item.id === id) || {};
+  openModal({
+    eyebrow: "Gutscheine und Rabatte",
+    title: coupon.id ? "Code bearbeiten" : "Neuer Code",
+    body: `
+      <form id="ext-coupon-form">
+        <div class="field-grid">
+          <label class="field"><span>Code</span><input id="ext-coupon-code" maxlength="24" value="${escapeHTML(coupon.code || "")}" placeholder="z. B. WILLKOMMEN10"></label>
+          <label class="field"><span>Art</span><select id="ext-coupon-kind"><option value="percent" ${coupon.kind !== "amount" ? "selected" : ""}>Prozent</option><option value="amount" ${coupon.kind === "amount" ? "selected" : ""}>Betrag in €</option></select></label>
+          <label class="field"><span>Wert</span><input id="ext-coupon-value" type="number" min="1" step="1" value="${Number(coupon.value || 10)}"></label>
+          <label class="field"><span>Gültig bis (optional)</span><input id="ext-coupon-until" type="date" value="${coupon.valid_until ? coupon.valid_until.slice(0, 10) : ""}"></label>
+          <label class="field"><span>Höchstens Einlösungen (optional)</span><input id="ext-coupon-max" type="number" min="1" value="${coupon.max_uses || ""}"></label>
+          <label class="check-row"><input id="ext-coupon-active" type="checkbox" ${coupon.is_active === false ? "" : "checked"}><span>Aktiv</span></label>
+        </div>
+      </form>`,
+    footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="ext-save-coupon" data-id="${coupon.id || ""}">Speichern</button>`
+  });
+}
+
+async function saveExtensionCoupon(id) {
+  const code = ($("ext-coupon-code")?.value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (code.length < 4) { toast("Code zu kurz", "Mindestens 4 Zeichen.", "error"); return; }
+  const until = $("ext-coupon-until")?.value;
+  try {
+    await rpc("save_restaurant_coupon", {
+      p_restaurant_id: app.workspace.restaurantId,
+      p_id: id || null,
+      p_code: code,
+      p_kind: $("ext-coupon-kind")?.value || "percent",
+      p_value: Number($("ext-coupon-value")?.value || 10),
+      p_valid_until: until ? new Date(`${until}T23:59:59`).toISOString() : null,
+      p_max_uses: Number($("ext-coupon-max")?.value) || null,
+      p_is_active: $("ext-coupon-active")?.checked !== false
+    });
+    closeModal();
+    toast("Gespeichert", "Der Code wurde gespeichert.");
+    await loadExtensions();
+  } catch (error) {
+    toast("Nicht gespeichert", "Vielleicht gibt es den Code schon.", "error");
+  }
+}
+
+async function deleteExtensionCoupon(id) {
+  try {
+    await rpc("delete_restaurant_coupon", { p_restaurant_id: app.workspace.restaurantId, p_id: id });
+    await loadExtensions();
+  } catch (error) {
+    toast("Nicht gelöscht", "Bitte versuche es erneut.", "error");
+  }
 }
 
 const BZ_RES_STATUS = [
@@ -6564,6 +6775,7 @@ function handleViewClick(event) {
   if (action === "counter-checkout") openCounterCheckout();
   if (action === "table-qr") openTableQrCodes();
   if (action === "voucher-settings") openVoucherSettings();
+  if (action?.startsWith("ext-")) handleExtensionAction(action, event.target.closest("[data-action]").dataset);
   if (action === "save-availability") saveAvailability();
   if (action === "add-blocked-period") openBlockedPeriodEditor();
   if (action === "refresh-system-status") {
@@ -6645,6 +6857,8 @@ function handleModalClick(event) {
   if (action === "delete-product") deleteProduct(id);
   if (action === "toggle-voucher" && id) toggleVoucher(id);
   if (action === "save-voucher-settings") saveVoucherSettings();
+  if (action === "ext-save-coupon") saveExtensionCoupon(id);
+  if (action === "ext-confirm-deactivate") confirmExtensionDeactivation(id);
   if (action === "save-blocked-period") saveBlockedPeriod();
   if (action === "save-member") saveMember();
   if (action === "delete-member") deleteMember(id);
