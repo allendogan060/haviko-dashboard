@@ -4134,8 +4134,90 @@ function renderPickup() {
     ${stages.map(([id, title, list]) => {
       const rows = orders.filter((o) => list.includes(o.status));
       return `<section class="section"><header class="section-header"><h2>${title}</h2><span class="badge">${rows.length}</span></header><div class="section-body compact-list">${rows.length ? rows.map(card).join("") : `<p class="field-hint">Keine Bestellungen.</p>`}</div></section>`;
-    }).join("")}`;
+    }).join("")}
+    ${pickupShopSection()}
+    ${pickupDispatchSection()}`;
 }
+
+async function loadPickupExtras() {
+  const id = app.workspace?.restaurantId; if (!id) return;
+  app.pickupExtras = app.pickupExtras || {};
+  try { app.pickupExtras.config = await rpc("direct_pickup_configuration", { p_restaurant_id: id }); } catch { app.pickupExtras.config = { error: true }; }
+  try { app.pickupExtras.roster = await rpc("manage_delivery_dispatch", { p_restaurant_id: id }); } catch { app.pickupExtras.roster = { error: true }; }
+  if (app.route === "pickup") renderPickup();
+}
+
+function pickupShopSection() {
+  if (!app.pickupExtras) { loadPickupExtras(); return `<section class="section"><header class="section-header"><h2>Abholshop</h2></header><div class="section-body"><p class="field-hint">Lädt ...</p></div></section>`; }
+  const c = app.pickupExtras.config;
+  if (!c || c.error) return `<section class="section"><header class="section-header"><h2>Abholshop</h2></header><div class="section-body"><p class="field-hint">Die Shop-Einstellungen sind gerade nicht erreichbar.</p></div></section>`;
+  const link = c.public_id ? `https://haviko.de/r/?r=${String(c.public_id).toLowerCase()}` : "";
+  const hidden = new Set(c.hidden_product_ids || []);
+  const products = (app.data.products || []);
+  return `<section class="section"><header class="section-header"><h2>Abholshop</h2><span class="badge ${c.enabled ? "green" : ""}">${c.enabled ? "Aktiv" : "Ausgeschaltet"}</span></header>
+    <div class="section-body">
+      ${link ? `<p><a href="${escapeHTML(link)}" target="_blank" rel="noopener">${escapeHTML(link)}</a></p><button class="secondary" type="button" data-shop-action="copy" data-link="${escapeHTML(link)}">Shop-Link kopieren</button>` : ""}
+      <label class="check-row"><input id="shop-enabled" type="checkbox" ${c.enabled ? "checked" : ""} ${!c.menu_published && !c.enabled ? "disabled" : ""}> Abholung anbieten</label>
+      ${!c.menu_published ? `<p class="field-hint">Veröffentliche zuerst die digitale Speisekarte im Restaurantprofil.</p>` : ""}
+      <label class="field"><span>Mindestbestellwert (EUR)</span><input id="shop-min" type="number" min="0" step="0.5" value="${(Number(c.minimum_order_cents || 0) / 100).toFixed(2)}"></label>
+      <label class="field"><span>Standard-Zubereitungszeit (Min.)</span><input id="shop-prep" type="number" min="5" max="180" step="5" value="${Number(c.default_prep_minutes || 20)}"></label>
+      <details><summary>Im Shop ausgeblendete Produkte</summary>
+        <div class="compact-list">${products.map((p) => `<label class="check-row"><input type="checkbox" class="shop-hide" value="${p.id}" ${hidden.has(p.id) ? "checked" : ""}> ${escapeHTML(p.name)}</label>`).join("") || `<p class="field-hint">Keine Produkte.</p>`}</div></details>
+      <button class="primary" type="button" data-shop-action="save">Speichern</button>
+    </div></section>`;
+}
+
+function pickupDispatchSection() {
+  const r = app.pickupExtras?.roster;
+  if (!r || r.error) return `<section class="section"><header class="section-header"><h2>Lieferdisposition</h2></header><div class="section-body"><p class="field-hint">${r?.error ? "Die Lieferdisposition ist gerade nicht erreichbar." : "Lädt ..."}</p></div></section>`;
+  const label = { available: "Zur Übernahme freigegeben", assigned: "Zugewiesen", on_the_way: "Unterwegs", delivered: "Zugestellt" };
+  const drivers = r.drivers || [], runs = r.runs || [];
+  return `<section class="section"><header class="section-header"><h2>Lieferdisposition</h2></header><div class="section-body">
+    <h3>Fahrer</h3>
+    ${drivers.length ? drivers.map((d) => `<div class="compact-row no-icon"><div class="activity-copy"><strong>${escapeHTML(d.name)}</strong><span>${escapeHTML(d.email || "")}${d.phone ? ` · ${escapeHTML(d.phone)}` : ""}</span></div>
+      <label class="check-row"><input type="checkbox" data-driver="active" data-id="${d.id}" ${d.active ? "checked" : ""}> Aktiv</label>
+      <label class="check-row"><input type="checkbox" data-driver="status" data-id="${d.id}" ${d.can_update_status ? "checked" : ""}> Status melden</label></div>`).join("") : `<p class="field-hint">Noch keine Fahrer. Lege Fahrer im Team an.</p>`}
+    <h3>Neuer Lieferauftrag</h3>
+    <label class="field"><span>Bestellreferenz</span><input id="run-ref" type="text"></label>
+    <label class="field"><span>Adresse</span><input id="run-addr" type="text"></label>
+    <label class="field"><span>Fahrer</span><select id="run-driver"><option value="">Zur Übernahme freigeben</option>${drivers.filter((d) => d.active).map((d) => `<option value="${d.id}">${escapeHTML(d.name)}</option>`).join("")}</select></label>
+    <button class="primary" type="button" data-shop-action="assign">Lieferauftrag speichern</button>
+    <h3>Lieferaufträge</h3>
+    ${runs.length ? runs.map((x) => `<div class="compact-row no-icon"><div class="activity-copy"><strong>${escapeHTML(x.reference)}</strong><span>${escapeHTML(x.address)}${x.driver_id ? ` · ${escapeHTML(drivers.find((d) => d.id === x.driver_id)?.name || "")}` : ""}</span></div><span class="badge">${escapeHTML(label[x.status] || x.status)}</span></div>`).join("") : `<p class="field-hint">Keine Lieferaufträge.</p>`}
+  </div></section>`;
+}
+
+document.addEventListener("click", async (event) => {
+  const el = event.target.closest("[data-shop-action]"); if (!el) return;
+  const id = app.workspace.restaurantId, act = el.dataset.shopAction;
+  try {
+    if (act === "copy") { await navigator.clipboard.writeText(el.dataset.link); toast("Kopiert", "Shop-Link kopiert."); return; }
+    if (act === "save") {
+      await rpc("save_direct_pickup_configuration", { p_restaurant_id: id, p_enabled: $("shop-enabled").checked,
+        p_hidden_product_ids: [...document.querySelectorAll(".shop-hide:checked")].map((i) => i.value),
+        p_minimum_order_cents: Math.round(Number($("shop-min").value || 0) * 100), p_default_prep_minutes: Number($("shop-prep").value || 20) });
+      toast("Gespeichert", "Shop-Einstellungen gespeichert.");
+    }
+    if (act === "assign") {
+      const ref = $("run-ref").value.trim(), addr = $("run-addr").value.trim(), drv = $("run-driver").value;
+      if (!ref || !addr) { toast("Lieferauftrag", "Referenz und Adresse eintragen.", "error"); return; }
+      if (drv) await rpc("assign_delivery_run", { p_restaurant_id: id, p_driver_id: drv, p_reference: ref, p_address: addr });
+      else await rpc("publish_delivery_run_for_claim", { p_restaurant_id: id, p_reference: ref, p_address: addr });
+      toast("Gespeichert", "Lieferauftrag gespeichert.");
+    }
+    await loadPickupExtras();
+  } catch (error) { toast("Online-Bestellungen", "Aktion fehlgeschlagen. Für einen aktiven Shop muss mindestens ein Produkt sichtbar sein.", "error"); }
+});
+document.addEventListener("change", async (event) => {
+  const el = event.target.closest("[data-driver]"); if (!el) return;
+  const id = app.workspace.restaurantId;
+  try {
+    if (el.dataset.driver === "active") await rpc("set_team_delivery_driver_active", { p_restaurant_id: id, p_driver_id: el.dataset.id, p_active: el.checked });
+    else await rpc("set_delivery_driver_status_permission", { p_restaurant_id: id, p_driver_id: el.dataset.id, p_can_update_status: el.checked });
+    toast("Gespeichert", "Fahrer aktualisiert.");
+  } catch { toast("Fahrer", "Konnte nicht gespeichert werden.", "error"); }
+  loadPickupExtras();
+});
 
 async function pickupAction(button) {
   const id = button.dataset.id, act = button.dataset.pickup;
