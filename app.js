@@ -1071,6 +1071,7 @@ function showWorkspace() {
   $("restaurant-code").textContent = app.workspace.restaurantCode;
   $("restaurant-role").textContent = roleTitles[app.workspace.role] || app.workspace.role;
   $("sidebar-user-name").textContent = app.workspace.displayName;
+  { const av = $("sidebar-avatar"); if (av) av.textContent = (app.workspace.displayName || "H").trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "H"; }
   $("sidebar-user-role").textContent = roleTitles[app.workspace.role] || app.workspace.role;
   const requestedRoute = routeFromLocation();
   if (requestedRoute && routeAllowed(requestedRoute)) app.route = requestedRoute;
