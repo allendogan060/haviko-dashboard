@@ -111,6 +111,7 @@ const routes = [
   { id: "reports", title: "Berichte", roles: ["restaurant_manager", "management"] },
   { id: "inbox", title: "Postfach", roles: ["restaurant_manager", "management"] },
   { id: "stations", title: "Stationen", roles: ["restaurant_manager"] },
+  { id: "payments", title: "Zahlungen", roles: ["restaurant_manager"] },
   { id: "settings", title: "Einstellungen", roles: ["restaurant_manager"] }
 ];
 
@@ -132,6 +133,7 @@ const routeSlugs = {
   reports: "berichte",
   inbox: "postfach",
   stations: "stationen",
+  payments: "zahlungen",
   settings: "einstellungen"
 };
 
@@ -1181,6 +1183,7 @@ function render() {
     case "reports": renderReports(); break;
     case "inbox": renderInbox(); break;
     case "stations": renderStations(); break;
+    case "payments": renderPayments(); break;
     case "settings": renderSettings(); break;
     default: renderOverview();
   }
@@ -1447,7 +1450,7 @@ function bzChart(days) {
 const BZ_ROUTE_ICONS = {
   overview: "home", tables: "table", orders: "tray", counter: "tag", vouchers: "gift", reservations: "calendar",
   availability: "clock", guests: "card", products: "box", team: "team", shifts: "clock", chat: "chat",
-  analytics: "chart", reviews: "star", reports: "report", inbox: "bell", stations: "flame", settings: "gear",
+  analytics: "chart", reviews: "star", reports: "report", inbox: "bell", stations: "flame", payments: "card", settings: "gear",
   more: "menu", "more-desktop": "menu"
 };
 const BZ_ICONS = {
@@ -3981,6 +3984,102 @@ function settingsSystemStatusTab() {
     </section>`;
 }
 
+const TERMINAL_CATALOG = [
+  ["Tap to Pay auf dem iPhone", "Karte oder Handy ans iPhone halten. Kein Lesegerät nötig.", "In der App"],
+  ["SumUp Solo", "Eigenständiges Terminal mit Touchscreen, WLAN und SIM.", "WLAN"],
+  ["SumUp Solo Lite", "Kompaktes Terminal, per Bluetooth mit dem iPhone verbunden.", "Bluetooth"],
+  ["SumUp Solo & Drucker", "Solo mit Belegdrucker in der Ladestation.", "WLAN"],
+  ["SumUp Air", "Kleines Lesegerät mit Tasten, Bluetooth-Verbindung.", "Bluetooth"],
+  ["Stripe Reader M2", "Kleiner Kartenleser für das iPhone, per Bluetooth.", "Bluetooth"],
+  ["Stripe Smart Reader", "WisePOS E oder S700 mit eigenem Display, im WLAN.", "WLAN"]
+];
+
+async function stripeCall(action) {
+  await ensureSession();
+  const response = await fetch(`${SUPABASE_URL}/functions/v1/stripe-pay`, {
+    method: "POST", headers: authHeaders(),
+    body: JSON.stringify({ action, restaurantID: app.workspace.restaurantId })
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const map = { not_authorized: "Nur Inhaber oder Manager können Stripe verbinden.", stripe_not_configured: "Stripe ist auf dem Server nicht eingerichtet." };
+    throw new Error(body.detail ? `Stripe: ${body.detail}` : map[body.error] || "Stripe ist gerade nicht erreichbar.");
+  }
+  return body;
+}
+
+async function loadStripeStatus() {
+  app.stripeStatus = { loading: true };
+  renderPayments();
+  try { app.stripeStatus = await stripeCall("connect_status"); }
+  catch (error) { app.stripeStatus = { error: error.message }; }
+  if (app.route === "payments") renderPayments();
+}
+
+function renderPayments() {
+  if (!app.stripeStatus) { loadStripeStatus(); return; }
+  const st = app.stripeStatus;
+  const connected = st.connected, ready = st.connected && st.chargesEnabled;
+  const badge = st.loading ? `<span class="badge">Lädt</span>` : st.error ? `<span class="badge red">Fehler</span>` : ready ? `<span class="badge green">Bereit</span>` : connected ? `<span class="badge orange">Angaben fehlen</span>` : `<span class="badge orange">Nicht verbunden</span>`;
+  const text = st.loading ? "Status wird geladen ..." : st.error ? st.error : ready ? "Dein Stripe-Konto ist verbunden. Gäste können online bezahlen." : connected ? "Stripe braucht noch Angaben, bevor Zahlungen möglich sind." : "Verbinde Stripe, damit Gäste im Gastportal online bezahlen können.";
+  const groups = {};
+  (app.data.paymentRecords || []).forEach((p) => { groups[p.methodName || "Sonstige"] = (groups[p.methodName || "Sonstige"] || 0) + Number(p.amount || 0); });
+  const rows = Object.entries(groups).sort((x, y) => y[1] - x[1]);
+  $("view").innerHTML = `
+    <div class="page-tools"><div><h2>Zahlungen</h2><p>Online-Bezahlung, Kartenterminals und Zahlarten.</p></div></div>
+    <section class="section">
+      <header class="section-header"><h2>Online-Bezahlung (Stripe)</h2>${badge}</header>
+      <div class="section-body">
+        <p>${escapeHTML(text)}</p>
+        <div class="row-actions">
+          <button class="primary" type="button" data-pay-action="onboard" ${st.loading ? "disabled" : ""}>${connected ? "Stripe-Angaben ergänzen" : "Mit Stripe verbinden"}</button>
+          <button class="secondary" type="button" data-pay-action="refresh">Status aktualisieren</button>
+        </div>
+        ${ready ? `<label class="check-row"><input type="checkbox" data-pay-action="toggle-online" ${st.onlinePaymentEnabled !== false ? "checked" : ""}> Online-Bezahlung im Gastportal anbieten</label>` : ""}
+      </div>
+    </section>
+    <section class="section">
+      <header class="section-header"><h2>Kartenterminals</h2></header>
+      <div class="section-body">
+        <div class="bz-sheet-actions">${TERMINAL_CATALOG.map(([n, d, c]) => `
+          <div class="bz-sheet-action"><span class="ic">${bzIcon("card")}</span><span class="tx"><b>${escapeHTML(n)}</b><small>${escapeHTML(d)}</small></span><span class="badge">${escapeHTML(c)}</span></div>`).join("")}</div>
+        <p class="field-hint">Terminals werden einmal in der Haviko-App gekoppelt (Einstellungen, Zahlungen, Kartenterminal). Danach nutzt die Kasse sie automatisch, auch für Zahlungen, die du hier im Web aufnimmst.</p>
+      </div>
+    </section>
+    <section class="section">
+      <header class="section-header"><h2>Zahlungen im Überblick</h2></header>
+      <div class="section-body">
+        ${rows.length ? rows.map(([n, v]) => `<div class="compact-row no-icon"><div class="activity-copy"><strong>${escapeHTML(n)}</strong></div><span>${formatCurrency(v)}</span></div>`).join("") : emptyHTML("Noch keine Zahlungen", "Sobald kassiert wird, erscheinen die Summen je Zahlart hier.")}
+        <p class="field-hint">Summen aller geladenen Zahlungen. Detaillierte Auswertungen findest du unter Statistik und Berichte.</p>
+      </div>
+    </section>`;
+}
+
+async function handlePaymentsAction(el) {
+  const act = el.dataset.payAction;
+  try {
+    if (act === "refresh") { app.stripeStatus = null; renderPayments(); }
+    else if (act === "onboard") {
+      const r = await stripeCall("connect_onboard");
+      if (r.url && /^https:\/\/([a-z0-9-]+\.)*stripe\.com\//.test(r.url)) window.open(r.url, "_blank", "noopener");
+      else toast("Stripe", "Stripe hat keinen Link geliefert.", "error");
+    } else if (act === "toggle-online") {
+      await rpc("set_restaurant_online_payment", { p_restaurant_id: app.workspace.restaurantId, p_enabled: el.checked });
+      app.stripeStatus.onlinePaymentEnabled = el.checked;
+      toast("Gespeichert", "Online-Bezahlung wurde aktualisiert.");
+    }
+  } catch (error) { toast("Stripe", error.message, "error"); }
+}
+
+document.addEventListener("click", (event) => {
+  const el = event.target.closest("button[data-pay-action]");
+  if (el) handlePaymentsAction(el);
+});
+document.addEventListener("change", (event) => {
+  const el = event.target.closest("input[data-pay-action]");
+  if (el) handlePaymentsAction(el);
+});
+
 function renderSettings() {
   const tab = SETTINGS_TABS.some((item) => item.id === app.settingsTab) ? app.settingsTab : "restaurant";
   const panels = {
@@ -4277,6 +4376,13 @@ function closeModal() {
   $("modal").close();
 }
 
+function moreMenuList(items) {
+  return `<div class="bz-sheet-actions">${items.map((route) => `
+    <button class="bz-sheet-action" type="button" data-route="${route.id}">
+      <span class="ic">${bzIcon(BZ_ROUTE_ICONS[route.id] || "grid")}</span><span class="tx"><b>${escapeHTML(route.title)}</b></span>${bzIcon("chev", "chev")}
+    </button>`).join("")}</div>`;
+}
+
 function showMoreNavigation() {
   const items = roleRouteList().filter(
     (route) => !["overview", "tables", "orders", "reservations"].includes(route.id)
@@ -4284,7 +4390,7 @@ function showMoreNavigation() {
   openModal({
     title: "Mehr",
     body: `
-      <div class="compact-list">${items.map((route) => quickAction(route.id, route.title)).join("")}</div>
+      ${moreMenuList(items)}
       <div class="modal-account-actions">
         <button class="secondary full" type="button" data-modal-action="account">Restaurant & Konto</button>
         <button class="quiet full" type="button" data-modal-action="logout">Abmelden</button>
@@ -4294,10 +4400,7 @@ function showMoreNavigation() {
 
 function showHiddenDesktopNavigation() {
   const items = roleRouteList().filter((route) => !CORE_NAV_ROUTES.includes(route.id));
-  openModal({
-    title: "Mehr",
-    body: `<div class="compact-list">${items.map((route) => quickAction(route.id, route.title)).join("")}</div>`
-  });
+  openModal({ title: "Mehr", body: moreMenuList(items) });
 }
 
 const MOOD_LABELS = { green: "Grün", yellow: "Gelb", red: "Rot" };
