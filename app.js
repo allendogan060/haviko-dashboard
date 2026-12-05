@@ -99,7 +99,6 @@ const routes = [
   { id: "orders", title: "Bestellungen", roles: ["restaurant_manager", "management", "service", "kitchen", "bar"] },
   { id: "counter", title: "Theke", roles: ["restaurant_manager", "management", "service"] },
   { id: "vouchers", title: "Gutscheine", roles: ["restaurant_manager", "management", "service"] },
-  { id: "pickup", title: "Online-Bestellungen", roles: ["restaurant_manager", "management"] },
   { id: "reservations", title: "Reservierungen", roles: ["restaurant_manager", "management", "service"] },
   { id: "availability", title: "Verfügbarkeit", roles: ["restaurant_manager", "management"] },
   { id: "guests", title: "Gästeregister", roles: ["restaurant_manager", "management", "service"] },
@@ -123,7 +122,6 @@ const routeSlugs = {
   orders: "bestellungen",
   counter: "theke",
   vouchers: "gutscheine",
-  pickup: "online-bestellungen",
   reservations: "reservierungen",
   availability: "verfuegbarkeit",
   guests: "gaesteregister",
@@ -1013,6 +1011,9 @@ async function savePatch(patch, message = "Gespeichert") {
 
 function friendlyError(error) {
   const message = String(error?.message || "Unbekannter Fehler");
+  if (message.includes("approval_required")) {
+    return "Dieses Konto ist auf einem anderen Gerät angemeldet. Melde dich auf login.haviko.de an und bestätige den Wechsel in der Haviko-App.";
+  }
   if (message.includes("Invalid restaurant credentials")) {
     return "Restaurantkennung, Name oder Passwort stimmen nicht.";
   }
@@ -1071,7 +1072,6 @@ function showWorkspace() {
   $("restaurant-code").textContent = app.workspace.restaurantCode;
   $("restaurant-role").textContent = roleTitles[app.workspace.role] || app.workspace.role;
   $("sidebar-user-name").textContent = app.workspace.displayName;
-  { const av = $("sidebar-avatar"); if (av) av.textContent = (app.workspace.displayName || "H").trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "H"; }
   $("sidebar-user-role").textContent = roleTitles[app.workspace.role] || app.workspace.role;
   const requestedRoute = routeFromLocation();
   if (requestedRoute && routeAllowed(requestedRoute)) app.route = requestedRoute;
@@ -1117,106 +1117,12 @@ function navButton(route, mobile = false) {
   `;
 }
 
-const NAV_TREE = [
-  { id: "overview" },
-  { id: "tables" },
-  { id: "orders", children: ["pickup", "counter"] },
-  { id: "reservations", children: ["availability", "guests"] },
-  { section: "Angebot" },
-  { id: "products", children: ["stations"] },
-  { id: "vouchers" },
-  { id: "extensions", dynamic: true },
-  { section: "Team" },
-  { id: "team", children: ["shifts"] },
-  { id: "chat" },
-  { section: "Auswertung" },
-  { id: "analytics", children: ["reports"] },
-  { id: "reviews" },
-  { id: "inbox" },
-  { section: "Finanzen" },
-  { id: "payments" },
-  { id: "settings" }
-];
-
-function activeExtensionKids() {
-  const kids = [];
-  if (extensionActive("promotions")) kids.push({ id: "extensions", ext: "promotions", title: "Gutscheine und Rabatte" });
-  if (extensionActive("ads")) kids.push({ id: "extensions", ext: "ads", title: "Anzeigen" });
-  return kids;
-}
-
-function shopifyNav(allowed) {
-  if (app.ext && !app.ext.loaded && !app.extLoading && allowed.some((r) => r.id === "extensions")) {
-    app.extLoading = true;
-    Promise.resolve(loadExtensions()).finally(() => { app.extLoading = false; buildNavigation(); });
-  }
-  const byId = Object.fromEntries(allowed.map((r) => [r.id, r]));
-  const used = new Set();
-  const item = (route, opts = {}) => {
-    const count = opts.child ? 0 : routeCount(route);
-    const title = opts.title || route.title;
-    const selected = opts.ext ? (app.route === "extensions" && app.extFocus === opts.ext) : app.route === route.id && !(route.id === "extensions" && app.extFocus && !opts.top);
-    const chevron = opts.expandable ? `<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>` : "";
-    return `<button class="nav-button ${opts.child ? "nav-child" : ""} ${opts.expandable ? "par" : ""} ${opts.open ? "open" : ""} ${selected ? "selected" : ""}" type="button" data-route="${route.id}" ${opts.ext ? `data-ext-focus="${opts.ext}"` : ""} ${opts.expandable ? `data-nav-toggle="${route.id}"` : ""}>
-      ${opts.child ? (opts.ext ? `<span class="nav-dot"></span>` : "") : bzIcon(BZ_ROUTE_ICONS[route.id] || "grid", "nav-ic")}
-      <span class="nav-label">${escapeHTML(title)}</span>
-      ${count ? `<span class="nav-count">${count}</span>` : ""}${chevron}</button>`;
-  };
-  app.navOpen = app.navOpen || new Set(JSON.parse(localStorage.getItem("haviko.nav.open") || "[]"));
-  let html = "", pendingSection = "";
-  for (const node of NAV_TREE) {
-    if (node.section) { pendingSection = node.section; continue; }
-    const route = byId[node.id];
-    if (!route) continue;
-    const kids = node.dynamic ? activeExtensionKids() : (node.children || []).map((id) => byId[id]).filter(Boolean);
-    if (pendingSection) { html += `<p class="nav-section">${escapeHTML(pendingSection)}</p>`; pendingSection = ""; }
-    used.add(route.id); kids.forEach((k) => used.add(k.id));
-    const open = kids.length > 0 && (app.navOpen.has(route.id) || kids.some((k) => k.id === app.route) || (node.dynamic && app.route === "extensions"));
-    html += item(route, { expandable: kids.length > 0, open, top: true });
-    if (open) html += `<div class="nav-sub">${kids.map((k) => node.dynamic ? item(byId.extensions, { child: true, ext: k.ext, title: k.title }) : item(k, { child: true })).join("")}</div>`;
-  }
-  const rest = allowed.filter((r) => !used.has(r.id));
-  if (rest.length) html += `<p class="nav-section">Weitere</p>` + rest.map((r) => item(r)).join("");
-  return html;
-}
-
-document.addEventListener("click", (event) => {
-  const nb = event.target.closest("#desktop-navigation .nav-button");
-  if (!nb) return;
-  app.extFocus = nb.dataset.extFocus || null;
-  const id = nb.dataset.navToggle;
-  if (id) {
-    app.navOpen = app.navOpen || new Set();
-    if (app.route === id && app.navOpen.has(id)) app.navOpen.delete(id); else app.navOpen.add(id);
-    try { localStorage.setItem("haviko.nav.open", JSON.stringify([...app.navOpen])); } catch {}
-  }
-}, true);
-
-function openNavSearch() {
-  const all = roleRouteList();
-  openModal({
-    title: "Suchen",
-    body: `<input id="nav-search-input" class="nav-search-field" type="search" placeholder="Seite suchen" autocomplete="off">
-      <div id="nav-search-results">${moreMenuList(all)}</div>`
-  });
-  const input = $("nav-search-input");
-  input?.focus();
-  input?.addEventListener("input", () => {
-    const q = input.value.trim().toLowerCase();
-    $("nav-search-results").innerHTML = moreMenuList(all.filter((r) => r.title.toLowerCase().includes(q)));
-  });
-}
-document.addEventListener("click", (event) => { if (event.target.closest("#sidebar-search")) openNavSearch(); });
-document.addEventListener("keydown", (event) => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && app.workspace) { event.preventDefault(); openNavSearch(); }
-});
-
 function buildNavigation() {
   const allowed = roleRouteList();
   const core = CORE_NAV_ROUTES.map((id) => allowed.find((route) => route.id === id)).filter(Boolean);
   const tucked = allowed.filter((route) => !core.some((item) => item.id === route.id));
   const desktopItems = tucked.length ? [...core, { id: "more-desktop", title: "Mehr", roles: [] }] : core;
-  $("desktop-navigation").innerHTML = shopifyNav(allowed);
+  $("desktop-navigation").innerHTML = desktopItems.map((route) => navButton(route)).join("");
   const preferred = ["overview", "tables", "orders", "reservations", "shifts"];
   const mobileRoutes = preferred
     .map((id) => allowed.find((route) => route.id === id))
@@ -1270,6 +1176,7 @@ function render() {
     case "orders": renderOrders(); break;
     case "counter": renderCounter(); break;
     case "vouchers": renderVouchers(); break;
+    case "extensions": renderExtensions(); break;
     case "reservations": renderReservations(); break;
     case "availability": renderAvailability(); break;
     case "guests": renderGuests(); break;
@@ -1283,8 +1190,6 @@ function render() {
     case "inbox": renderInbox(); break;
     case "stations": renderStations(); break;
     case "payments": renderPayments(); break;
-    case "extensions": renderExtensions(); break;
-    case "pickup": renderPickup(); break;
     case "settings": renderSettings(); break;
     default: renderOverview();
   }
@@ -1549,17 +1454,17 @@ function bzChart(days) {
 }
 
 const BZ_ROUTE_ICONS = {
-  overview: "home", tables: "table", orders: "tray", counter: "tag", vouchers: "gift", pickup: "bag", reservations: "calendar",
+  overview: "home", tables: "table", orders: "tray", counter: "tag", vouchers: "gift", reservations: "calendar",
   availability: "clock", guests: "card", products: "box", team: "team", shifts: "clock", chat: "chat",
   analytics: "chart", reviews: "star", reports: "report", inbox: "bell", stations: "flame", payments: "card", extensions: "puzzle", settings: "gear",
   more: "menu", "more-desktop": "menu"
 };
 const BZ_ICONS = {
+  puzzle: '<path d="M10 4a2 2 0 114 0v1h3a1 1 0 011 1v3h1a2 2 0 110 4h-1v3a1 1 0 01-1 1h-3v-1a2 2 0 10-4 0v1H7a1 1 0 01-1-1v-3H5a2 2 0 110-4h1V6a1 1 0 011-1h3z"/>',
   qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',
-  bag: '<path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 016 0v2"/>',
   tray: '<path d="M3 13l3-8h12l3 8v6a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><path d="M3 13h5l1 2h6l1-2h5"/>',
   tag: '<path d="M3 12V4a1 1 0 011-1h8l9 9-9 9z"/><circle cx="8" cy="8" r="1.5"/>',
   gift: '<rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8M12 8v13M12 8c-2-4-6-4-6-1s6 1 6 1zm0 0c2-4 6-4 6-1s-6 1-6 1z"/>',
@@ -2338,6 +2243,7 @@ async function saveVoucherSettings() {
   };
   if (await savePatch({ voucherConfiguration: configuration }, "Gutscheinformat wurde gespeichert.")) closeModal();
 }
+
 
 // ---------- Erweiterungen: Gutscheine und Rabatte, Anzeigen (gleicher Stand wie in der App) ----------
 
@@ -4363,193 +4269,6 @@ document.addEventListener("change", (event) => {
   if (el) handlePaymentsAction(el);
 });
 
-const PICKUP_STATUS = { pending: "Wartet auf Bestätigung", accepted: "Angenommen", preparing: "In Zubereitung", ready: "Abholbereit", completed: "Abgeschlossen", rejected: "Abgelehnt", cancelled: "Storniert" };
-
-async function loadPickup(render = true) {
-  if (!app.workspace?.restaurantId) return;
-  try {
-    app.pickup = await rpc("direct_pickup_manager", { p_restaurant_id: app.workspace.restaurantId });
-    app.pickupError = null;
-  } catch {
-    app.pickupError = "Online-Bestellungen konnten nicht geladen werden.";
-  }
-  if (render && app.route === "pickup") renderPickup();
-}
-
-function pickupOrders() { return Array.isArray(app.pickup) ? app.pickup : (app.pickup?.orders || []); }
-
-function renderPickup() {
-  if (app.pickup === undefined) { app.pickup = null; loadPickup(); }
-  const orders = pickupOrders();
-  const prep = app.pickupPrep || app.pickup?.default_prep_minutes || 20;
-  const stages = [
-    ["pending", "Neu", ["pending"]],
-    ["working", "In Zubereitung", ["accepted", "preparing"]],
-    ["ready", "Abholbereit", ["ready"]],
-    ["done", "Abgeschlossen", ["completed", "rejected", "cancelled"]]
-  ];
-  const card = (o) => {
-    const delivery = o.fulfillment === "delivery";
-    const addr = delivery ? [o.delivery_street, [o.delivery_postal_code, o.delivery_city].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
-    const paid = o.payment_status === "paid";
-    const items = (o.items || []).map((l) => `${Number(l.quantity)}× ${escapeHTML(l.name)}`).join(", ");
-    let actions = "";
-    if (o.status === "pending") actions = `<button class="primary" type="button" data-pickup="accepted" data-id="${o.id}">Annehmen</button><button class="secondary" type="button" data-pickup="rejected" data-id="${o.id}">Ablehnen</button>`;
-    else if (o.status === "accepted" || o.status === "preparing") actions = `<button class="primary" type="button" data-pickup="ready" data-id="${o.id}">${delivery ? "Bereit für Fahrer" : "Abholbereit melden"}</button>`;
-    else if (o.status === "ready") actions = `<button class="primary" type="button" data-pickup="checkout" data-id="${o.id}">${paid ? "Übergeben · Beleg erstellen" : `${money(o.amount)} kassieren`}</button>${!paid && !o.checkout_method ? `<button class="secondary" type="button" data-pickup="cancelled" data-id="${o.id}">Stornieren</button>` : ""}`;
-    return `<article class="compact-row no-icon" style="align-items:flex-start;flex-wrap:wrap;gap:10px">
-      <div class="activity-copy"><strong>${escapeHTML(o.customer_name || "Gast")} · ${money(o.amount)}</strong>
-        <span>${items}</span>
-        <span>${delivery ? `Lieferung${addr ? ` · ${escapeHTML(addr)}` : ""}` : "Abholung"}${o.customer_phone ? ` · ${escapeHTML(o.customer_phone)}` : ""}</span>
-        ${o.customer_note ? `<span>Notiz: ${escapeHTML(o.customer_note)}</span>` : ""}
-        ${Number(o.points_discount) > 0 ? `<span>Haviko Punkte: −${money(o.points_discount)}</span>` : ""}</div>
-      <span class="badge ${paid ? "green" : ""}">${paid ? "Online bezahlt" : escapeHTML(PICKUP_STATUS[o.status] || o.status)}</span>
-      <div class="row-actions">${actions}</div></article>`;
-  };
-  $("view").innerHTML = `
-    <div class="page-tools"><div><h2>Online-Bestellungen</h2><p>Abholung und Lieferung aus dem Gastportal.</p></div>
-      <label class="field-hint">Zubereitung <select id="pickup-prep">${[10, 15, 20, 25, 30, 45, 60].map((m) => `<option ${m === prep ? "selected" : ""}>${m}</option>`).join("")}</select> Min.</label></div>
-    ${app.pickupError ? `<p class="field-hint">${escapeHTML(app.pickupError)}</p>` : ""}
-    ${stages.map(([id, title, list]) => {
-      const rows = orders.filter((o) => list.includes(o.status));
-      return `<section class="section"><header class="section-header"><h2>${title}</h2><span class="badge">${rows.length}</span></header><div class="section-body compact-list">${rows.length ? rows.map(card).join("") : `<p class="field-hint">Keine Bestellungen.</p>`}</div></section>`;
-    }).join("")}
-    ${pickupShopSection()}
-    ${pickupDispatchSection()}`;
-}
-
-async function loadPickupExtras() {
-  const id = app.workspace?.restaurantId; if (!id) return;
-  app.pickupExtras = app.pickupExtras || {};
-  try { app.pickupExtras.config = await rpc("direct_pickup_configuration", { p_restaurant_id: id }); } catch { app.pickupExtras.config = { error: true }; }
-  try { app.pickupExtras.roster = await rpc("manage_delivery_dispatch", { p_restaurant_id: id }); } catch { app.pickupExtras.roster = { error: true }; }
-  if (app.route === "pickup") renderPickup();
-}
-
-function pickupShopSection() {
-  if (!app.pickupExtras) { loadPickupExtras(); return `<section class="section"><header class="section-header"><h2>Abholshop</h2></header><div class="section-body"><p class="field-hint">Lädt ...</p></div></section>`; }
-  const c = app.pickupExtras.config;
-  if (!c || c.error) return `<section class="section"><header class="section-header"><h2>Abholshop</h2></header><div class="section-body"><p class="field-hint">Die Shop-Einstellungen sind gerade nicht erreichbar.</p></div></section>`;
-  const link = c.public_id ? `https://haviko.de/r/?r=${String(c.public_id).toLowerCase()}` : "";
-  const hidden = new Set(c.hidden_product_ids || []);
-  const products = (app.data.products || []);
-  return `<section class="section"><header class="section-header"><h2>Abholshop</h2><span class="badge ${c.enabled ? "green" : ""}">${c.enabled ? "Aktiv" : "Ausgeschaltet"}</span></header>
-    <div class="section-body">
-      ${link ? `<p><a href="${escapeHTML(link)}" target="_blank" rel="noopener">${escapeHTML(link)}</a></p><button class="secondary" type="button" data-shop-action="copy" data-link="${escapeHTML(link)}">Shop-Link kopieren</button>` : ""}
-      <label class="check-row"><input id="shop-enabled" type="checkbox" ${c.enabled ? "checked" : ""} ${!c.menu_published && !c.enabled ? "disabled" : ""}> Abholung anbieten</label>
-      ${!c.menu_published ? `<p class="field-hint">Veröffentliche zuerst die digitale Speisekarte im Restaurantprofil.</p>` : ""}
-      <label class="field"><span>Mindestbestellwert (EUR)</span><input id="shop-min" type="number" min="0" step="0.5" value="${(Number(c.minimum_order_cents || 0) / 100).toFixed(2)}"></label>
-      <label class="field"><span>Standard-Zubereitungszeit (Min.)</span><input id="shop-prep" type="number" min="5" max="180" step="5" value="${Number(c.default_prep_minutes || 20)}"></label>
-      <details><summary>Im Shop ausgeblendete Produkte</summary>
-        <div class="compact-list">${products.map((p) => `<label class="check-row"><input type="checkbox" class="shop-hide" value="${p.id}" ${hidden.has(p.id) ? "checked" : ""}> ${escapeHTML(p.name)}</label>`).join("") || `<p class="field-hint">Keine Produkte.</p>`}</div></details>
-      <button class="primary" type="button" data-shop-action="save">Speichern</button>
-    </div></section>`;
-}
-
-function pickupDispatchSection() {
-  const r = app.pickupExtras?.roster;
-  if (!r || r.error) return `<section class="section"><header class="section-header"><h2>Lieferdisposition</h2></header><div class="section-body"><p class="field-hint">${r?.error ? "Die Lieferdisposition ist gerade nicht erreichbar." : "Lädt ..."}</p></div></section>`;
-  const label = { available: "Zur Übernahme freigegeben", assigned: "Zugewiesen", on_the_way: "Unterwegs", delivered: "Zugestellt" };
-  const drivers = r.drivers || [], runs = r.runs || [];
-  return `<section class="section"><header class="section-header"><h2>Lieferdisposition</h2></header><div class="section-body">
-    <h3>Fahrer</h3>
-    ${drivers.length ? drivers.map((d) => `<div class="compact-row no-icon"><div class="activity-copy"><strong>${escapeHTML(d.name)}</strong><span>${escapeHTML(d.email || "")}${d.phone ? ` · ${escapeHTML(d.phone)}` : ""}</span></div>
-      <label class="check-row"><input type="checkbox" data-driver="active" data-id="${d.id}" ${d.active ? "checked" : ""}> Aktiv</label>
-      <label class="check-row"><input type="checkbox" data-driver="status" data-id="${d.id}" ${d.can_update_status ? "checked" : ""}> Status melden</label></div>`).join("") : `<p class="field-hint">Noch keine Fahrer. Lege Fahrer im Team an.</p>`}
-    <h3>Neuer Lieferauftrag</h3>
-    <label class="field"><span>Bestellreferenz</span><input id="run-ref" type="text"></label>
-    <label class="field"><span>Adresse</span><input id="run-addr" type="text"></label>
-    <label class="field"><span>Fahrer</span><select id="run-driver"><option value="">Zur Übernahme freigeben</option>${drivers.filter((d) => d.active).map((d) => `<option value="${d.id}">${escapeHTML(d.name)}</option>`).join("")}</select></label>
-    <button class="primary" type="button" data-shop-action="assign">Lieferauftrag speichern</button>
-    <h3>Lieferaufträge</h3>
-    ${runs.length ? runs.map((x) => `<div class="compact-row no-icon"><div class="activity-copy"><strong>${escapeHTML(x.reference)}</strong><span>${escapeHTML(x.address)}${x.driver_id ? ` · ${escapeHTML(drivers.find((d) => d.id === x.driver_id)?.name || "")}` : ""}</span></div><span class="badge">${escapeHTML(label[x.status] || x.status)}</span></div>`).join("") : `<p class="field-hint">Keine Lieferaufträge.</p>`}
-  </div></section>`;
-}
-
-document.addEventListener("click", async (event) => {
-  const el = event.target.closest("[data-shop-action]"); if (!el) return;
-  const id = app.workspace.restaurantId, act = el.dataset.shopAction;
-  try {
-    if (act === "copy") { await navigator.clipboard.writeText(el.dataset.link); toast("Kopiert", "Shop-Link kopiert."); return; }
-    if (act === "save") {
-      await rpc("save_direct_pickup_configuration", { p_restaurant_id: id, p_enabled: $("shop-enabled").checked,
-        p_hidden_product_ids: [...document.querySelectorAll(".shop-hide:checked")].map((i) => i.value),
-        p_minimum_order_cents: Math.round(Number($("shop-min").value || 0) * 100), p_default_prep_minutes: Number($("shop-prep").value || 20) });
-      toast("Gespeichert", "Shop-Einstellungen gespeichert.");
-    }
-    if (act === "assign") {
-      const ref = $("run-ref").value.trim(), addr = $("run-addr").value.trim(), drv = $("run-driver").value;
-      if (!ref || !addr) { toast("Lieferauftrag", "Referenz und Adresse eintragen.", "error"); return; }
-      if (drv) await rpc("assign_delivery_run", { p_restaurant_id: id, p_driver_id: drv, p_reference: ref, p_address: addr });
-      else await rpc("publish_delivery_run_for_claim", { p_restaurant_id: id, p_reference: ref, p_address: addr });
-      toast("Gespeichert", "Lieferauftrag gespeichert.");
-    }
-    await loadPickupExtras();
-  } catch (error) { toast("Online-Bestellungen", "Aktion fehlgeschlagen. Für einen aktiven Shop muss mindestens ein Produkt sichtbar sein.", "error"); }
-});
-document.addEventListener("change", async (event) => {
-  const el = event.target.closest("[data-driver]"); if (!el) return;
-  const id = app.workspace.restaurantId;
-  try {
-    if (el.dataset.driver === "active") await rpc("set_team_delivery_driver_active", { p_restaurant_id: id, p_driver_id: el.dataset.id, p_active: el.checked });
-    else await rpc("set_delivery_driver_status_permission", { p_restaurant_id: id, p_driver_id: el.dataset.id, p_can_update_status: el.checked });
-    toast("Gespeichert", "Fahrer aktualisiert.");
-  } catch { toast("Fahrer", "Konnte nicht gespeichert werden.", "error"); }
-  loadPickupExtras();
-});
-
-async function pickupAction(button) {
-  const id = button.dataset.id, act = button.dataset.pickup;
-  const order = pickupOrders().find((o) => o.id === id);
-  if (!order || app.pickupBusy) return;
-  app.pickupBusy = true; button.disabled = true;
-  const restaurantId = app.workspace.restaurantId;
-  try {
-    if (act === "checkout") {
-      if (blockOperationalAction()) return;
-      if (Number(order.points_discount) > 0) { toast("Punkte-Rabatt", "Bestellungen mit Haviko-Punkten bitte in der App kassieren.", "error"); return; }
-      const paid = order.payment_status === "paid";
-      const methods = bzPayMethods(false).filter((m) => m.kind === "Bar" || m.kind === "Karte");
-      const method = paid ? (methods.find((m) => m.name === order.checkout_method) || activePaymentMethods().find((m) => m.name === order.checkout_method) || methods[0])
-        : methods.find((m) => !order.checkout_method || m.name === order.checkout_method);
-      if (!method) { toast("Zahlungsart", "Keine passende Zahlungsart aktiv.", "error"); return; }
-      const items = [];
-      for (const line of order.items || []) {
-        const product = (app.data.products || []).find((p) => p.id === line.id);
-        if (!product) { toast("Kasse", "Positionen konnten der Kasse nicht zugeordnet werden. Bitte in der App kassieren.", "error"); return; }
-        items.push({ id: uuid(), name: line.name, quantity: Number(line.quantity), unitPrice: Number(line.unit_price), taxRate: Number(product.taxRate ?? 0), itemKind: "product" });
-      }
-      const fee = order.fulfillment === "delivery" ? Number(order.delivery_fee || 0) : 0;
-      if (fee > 0) items.push({ id: uuid(), name: "Liefergebühr", quantity: 1, unitPrice: fee, taxRate: 19, itemKind: "product" });
-      const chosen = await rpc("prepare_pickup_checkout", { p_restaurant_id: restaurantId, p_order_id: id, p_method: method.name });
-      if (chosen !== method.name) { toast("Zahlungsart", "Die Bestellung wird mit einer anderen Zahlungsart abgeschlossen.", "error"); return; }
-      const receipt = await bzRecordSale({ source: "Theke", sourceName: order.fulfillment === "delivery" ? "Online-Lieferung" : "Online-Abholung", lineItems: items, gross: Number(order.amount), tip: 0, method, extraPatch: {}, fixedID: id });
-      if (!receipt) return;
-      await rpc("finalize_pickup_checkout", { p_restaurant_id: restaurantId, p_order_id: id });
-    } else {
-      await rpc("advance_direct_pickup_order", { p_restaurant_id: restaurantId, p_order_id: id, p_expected: order.status, p_next: act, p_prep_minutes: Number(app.pickupPrep || app.pickup?.default_prep_minutes || 20) });
-      if (act === "rejected" && order.payment_status === "paid") {
-        try { await fetch(`${SUPABASE_URL}/functions/v1/stripe-pay`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ action: "order_refund", restaurantID: restaurantId, orderID: id }) }); } catch {}
-      }
-    }
-    toast("Gespeichert", "Bestellung wurde aktualisiert.");
-  } catch (error) {
-    toast("Online-Bestellung", error.message || "Aktion fehlgeschlagen.", "error");
-  } finally {
-    app.pickupBusy = false;
-    await loadPickup();
-  }
-}
-
-document.addEventListener("click", (event) => {
-  const el = event.target.closest("button[data-pickup]");
-  if (el) pickupAction(el);
-});
-document.addEventListener("change", (event) => {
-  if (event.target.id === "pickup-prep") app.pickupPrep = Number(event.target.value);
-});
-setInterval(() => { if (app.route === "pickup" && !app.pickupBusy) loadPickup(); }, 10000);
-
 function renderSettings() {
   const tab = SETTINGS_TABS.some((item) => item.id === app.settingsTab) ? app.settingsTab : "restaurant";
   const panels = {
@@ -5140,10 +4859,10 @@ function bzDeviceID() {
   return id;
 }
 
-async function bzRecordSale({ source, sourceName, lineItems, gross, tip, method, extraPatch, paymentExtra = {}, fixedID = null }) {
+async function bzRecordSale({ source, sourceName, lineItems, gross, tip, method, extraPatch, paymentExtra = {} }) {
   const cashDay = activeCashDay();
-  const receiptID = fixedID || uuid();
-  const paymentID = fixedID || uuid();
+  const receiptID = uuid();
+  const paymentID = uuid();
   const signed = await bzSignFiscalSale({ receiptID, paymentID, items: lineItems, gross: gross + tip, tip, method, source, sourceName, cashDay });
   const r = signed.remote || {};
   const year = new Date().getFullYear();

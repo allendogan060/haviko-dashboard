@@ -471,38 +471,3 @@ body[data-bz-route="overview"] .view { padding: 0 !important; width: 100%; max-w
 .bz-amountrow { display: flex; gap: 8px; align-items: center; }
 .bz-amountrow input { flex: 1; min-width: 0; }
 .bz-amountrow button { flex: none; padding: 10px 12px; }
-
-/* ---------- Seitenleiste im Shopify-Stil: Abschnitte, Unterpunkte, Suche ---------- */
-.nav-search { display: flex; align-items: center; justify-content: space-between; width: 100%; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--bz-line); border-radius: 12px; background: #faf8f4; color: var(--bz-muted); font: inherit; font-size: 14px; cursor: pointer; }
-.nav-search:hover { background: #f3efe8; }
-.nav-search kbd { font: inherit; font-size: 12px; color: var(--bz-muted); background: #fff; border: 1px solid var(--bz-line); border-radius: 6px; padding: 1px 6px; }
-.nav-section { margin: 18px 0 4px; padding: 0 12px; font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--bz-muted); }
-.nav-sub { display: grid; gap: 1px; margin: 1px 0 4px 21px; padding-left: 10px; border-left: 1.5px solid var(--bz-line); }
-.sidebar .nav-button.nav-child { min-height: 36px !important; padding-left: 12px; font-weight: 550; font-size: 14px; border-radius: 10px !important; }
-.sidebar .nav-button.nav-child.selected { background: #e4eeea !important; }
-.nav-search-field { width: 100%; padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--bz-line); border-radius: 12px; font: inherit; font-size: 16px; }
-
-.sidebar .nav-button.par .chev { margin-left: auto; width: 16px; height: 16px; flex: none; color: var(--bz-muted); transition: transform .15s; }
-.sidebar .nav-button.par.open .chev { transform: rotate(90deg); }
-.sidebar .nav-button .nav-count + .chev { margin-left: 6px; }
-.nav-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bz-action); flex: none; }
-
-/* Kompakte Seitenleiste: Kopf, Suche, Profil unten */
-.sidebar { padding-top: 14px !important; padding-bottom: 12px !important; }
-.sidebar-brand { padding: 0 6px 10px !important; margin-bottom: 8px !important; border-bottom: 0 !important; gap: 10px !important; }
-.sidebar-brand .brand-mark { width: 34px !important; height: 34px !important; border-radius: 10px !important; box-shadow: none !important; }
-.sidebar-brand strong { font-size: 17px !important; }
-.sidebar-brand small { font-size: 11px !important; }
-.nav-search { margin: 0 0 8px !important; padding: 8px 12px !important; }
-.nav-section { margin: 14px 0 3px !important; }
-.sidebar .nav-button { min-height: 40px !important; }
-.sidebar-user { display: flex !important; align-items: center; gap: 10px; padding: 10px 6px 4px !important; margin-top: auto; border-top: 1px solid var(--bz-line) !important; }
-.su-avatar { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--bz-action); color: #fff; font: 800 13px var(--bz-rounded); }
-.sidebar-user-identity { flex: 1; min-width: 0; padding: 0 !important; }
-.sidebar-user-identity strong { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.sidebar-user-identity span { font-size: 11.5px; }
-.su-logout { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--bz-muted); cursor: pointer; }
-.su-logout:hover { background: #f3efe8; color: var(--bz-action); }
-.su-links { display: flex; gap: 10px; padding: 4px 8px 0; font-size: 10.5px; }
-.su-links a { color: var(--bz-muted) !important; text-decoration: none; }
-.su-links a:hover { color: var(--bz-action) !important; }
