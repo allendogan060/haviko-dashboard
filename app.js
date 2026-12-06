@@ -3304,36 +3304,188 @@ function annualRecap(payments) {
   return { year, totalRevenue, bestDayEntry, topProductEntry };
 }
 
+/* ---------- Statistikzentrale (Computer) ---------- */
+const STAT_METRICS = {
+  revenue: { title: "Umsatz", symbol: "€", kind: "money", owner: true },
+  orders: { title: "Bestellungen", symbol: "☷", kind: "count" },
+  average: { title: "Ø Bestellwert", symbol: "Ø", kind: "money", owner: true },
+  tips: { title: "Trinkgeld", symbol: "♡", kind: "money", owner: true },
+  reservations: { title: "Reservierungen", symbol: "□", kind: "count" },
+  guests: { title: "Reservierungsgäste", symbol: "◎", kind: "count" }
+};
+const STAT_PERIODS = [
+  ["today", "Heute"], ["yesterday", "Gestern"], ["7", "Letzte 7 Tage"], ["28", "Letzte 28 Tage"], ["90", "Letzte 90 Tage"],
+  ["week", "Diese Woche"], ["lastweek", "Letzte Woche"], ["month", "Dieser Monat"], ["lastmonth", "Letzter Monat"], ["year", "Dieses Jahr"]
+];
+const STAT_COMPARE = [["previous", "Vorherigen Zeitraum"], ["week", "Vorwoche"], ["year", "Vorjahr"], ["none", "Kein Vergleich"]];
+const statState = { period: "7", compare: "previous", metric: "revenue", custom: false };
+
+function statStorageKey() {
+  return `haviko.web.stats.${app.workspace?.restaurant_id || app.workspace?.restaurantID || "local"}.${app.workspace?.role || "x"}`;
+}
+function statSelected() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(statStorageKey()) || "null");
+    if (Array.isArray(stored) && stored.length) return stored.filter((key) => STAT_METRICS[key]);
+  } catch (_) {}
+  return ["revenue", "orders", "average", "reservations"];
+}
+function statSave(list) { localStorage.setItem(statStorageKey(), JSON.stringify(list)); }
+
+function statRange(period, now = new Date()) {
+  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const today = day(now);
+  const monday = addDays(today, -((today.getDay() + 6) % 7));
+  switch (period) {
+    case "today": return [today, addDays(today, 1)];
+    case "yesterday": return [addDays(today, -1), today];
+    case "week": return [monday, addDays(monday, 7)];
+    case "lastweek": return [addDays(monday, -7), monday];
+    case "month": return [new Date(today.getFullYear(), today.getMonth(), 1), new Date(today.getFullYear(), today.getMonth() + 1, 1)];
+    case "lastmonth": return [new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 1)];
+    case "year": return [new Date(today.getFullYear(), 0, 1), new Date(today.getFullYear() + 1, 0, 1)];
+    default: { const n = Number(period) || 7; return [addDays(today, -(n - 1)), addDays(today, 1)]; }
+  }
+}
+function statCompareRange(range, compare) {
+  const [from, to] = range;
+  if (compare === "none") return null;
+  if (compare === "year") return [new Date(from.getFullYear() - 1, from.getMonth(), from.getDate()), new Date(to.getFullYear() - 1, to.getMonth(), to.getDate())];
+  if (compare === "week") return [new Date(from.getFullYear(), from.getMonth(), from.getDate() - 7), new Date(to.getFullYear(), to.getMonth(), to.getDate() - 7)];
+  const span = to - from;
+  return [new Date(from - span), new Date(to - span)];
+}
+function statInRange(date, range) { return date && date >= range[0] && date < range[1]; }
+
+function statValue(metricKey, range) {
+  const payments = (app.data.paymentRecords || []).filter((p) => statInRange(dateFromSwift(p.createdAt), range));
+  const tickets = (app.data.tickets || []).filter((t) => statInRange(dateFromSwift(t.createdAt), range));
+  const reservations = (app.data.reservations || []).filter((r) => statInRange(dateFromSwift(r.time), range)
+    && !["Storniert", "Nicht erschienen", "Warteliste"].includes(r.status) && r.source !== "Walk-in");
+  const sum = payments.reduce((total, p) => total + Number(p.amount || 0), 0);
+  switch (metricKey) {
+    case "revenue": return sum;
+    case "orders": return new Set(tickets.map((t) => t.orderNumber)).size;
+    case "average": return payments.length ? sum / payments.length : 0;
+    case "tips": return payments.reduce((total, p) => total + Number(p.tipAmount || 0), 0);
+    case "reservations": return reservations.length;
+    case "guests": return reservations.reduce((total, r) => total + Number(r.guests || 0), 0);
+    default: return 0;
+  }
+}
+function statFormat(metricKey, value) {
+  return STAT_METRICS[metricKey].kind === "money" ? formatCurrency(value) : String(Math.round(value));
+}
+function statDelta(current, previous, kind) {
+  if (previous == null) return { text: "Kein Vergleich gewählt", tone: "" };
+  if (!previous) return { text: current ? "Neu, Vergleich ohne Daten" : "Keine Daten in beiden Zeiträumen", tone: "" };
+  const diff = current - previous;
+  const pct = diff / previous * 100;
+  const sign = diff > 0 ? "+" : diff < 0 ? "-" : "";
+  const abs = kind === "money" ? formatCurrency(Math.abs(diff)) : String(Math.abs(Math.round(diff)));
+  return { text: `${sign}${abs} · ${sign}${Math.abs(pct).toFixed(1).replace(".", ",")} % zum Vergleich`, tone: diff > 0 ? "up" : diff < 0 ? "down" : "" };
+}
+function statDaily(metricKey, range) {
+  const out = [];
+  for (let d = new Date(range[0]); d < range[1]; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+    out.push({ date: new Date(d), value: statValue(metricKey, [d, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)]) });
+  }
+  return out;
+}
+function statChart(metricKey, range, compareRange) {
+  const cur = statDaily(metricKey, range);
+  const prev = compareRange ? statDaily(metricKey, compareRange) : [];
+  const max = Math.max(1, ...cur.map((p) => p.value), ...prev.map((p) => p.value));
+  const W = 760, H = 220, L = 46, R = 12, T = 14, B = 26;
+  const x = (i, n) => L + (n <= 1 ? (W - L - R) / 2 : (W - L - R) * i / (n - 1));
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  const line = (pts) => pts.map((p, i) => `${i ? "L" : "M"}${x(i, pts.length).toFixed(1)} ${y(p.value).toFixed(1)}`).join(" ");
+  const ticks = [0, 0.5, 1].map((f) => `<line class="chart-grid" x1="${L}" x2="${W - R}" y1="${y(max * f)}" y2="${y(max * f)}"/><text class="chart-axis" x="${L - 6}" y="${y(max * f) + 4}" text-anchor="end">${escapeHTML(STAT_METRICS[metricKey].kind === "money" ? Math.round(max * f) + " €" : String(Math.round(max * f)))}</text>`).join("");
+  const labelStep = Math.max(1, Math.ceil(cur.length / 8));
+  const labels = cur.map((p, i) => i % labelStep ? "" : `<text class="chart-axis" x="${x(i, cur.length)}" y="${H - 6}" text-anchor="middle">${p.date.getDate()}.${p.date.getMonth() + 1}.</text>`).join("");
+  const dots = cur.map((p, i) => `<circle class="chart-dot" data-i="${i}" cx="${x(i, cur.length)}" cy="${y(p.value)}" r="${cur.length > 45 ? 2.5 : 4.5}"><title>${p.date.toLocaleDateString("de-DE")}: ${escapeHTML(statFormat(metricKey, p.value))}${prev[i] ? " (Vergleich " + escapeHTML(statFormat(metricKey, prev[i].value)) + ")" : ""}</title></circle>`).join("");
+  return { svg: `<svg viewBox="0 0 ${W} ${H}" class="stat-chart" role="img" aria-label="Verlauf ${escapeHTML(STAT_METRICS[metricKey].title)}">${ticks}${labels}${prev.length ? `<path class="chart-prev" d="${line(prev)}"/>` : ""}<path class="chart-line" d="${line(cur)}"/>${dots}</svg>`, cur, prev };
+}
+function statCSV(range, compareRange, keys) {
+  const header = ["Datum", ...keys.map((k) => STAT_METRICS[k].title)];
+  const rows = statDaily(keys[0], range).map((p, i) => [p.date.toLocaleDateString("de-DE"),
+    ...keys.map((k) => String(statDaily(k, range)[i].value).replace(".", ","))]);
+  return [header, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\n");
+}
+
 function renderAnalytics() {
-  const payments = app.data.paymentRecords;
-  const revenue = payments.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  const tableRevenue = Object.values(app.data.tableRevenue).reduce((sum, item) => sum + Number(item || 0), 0);
-  const reservationGuests = app.data.reservations.reduce((sum, item) => sum + Number(item.guests || 0), 0);
+  const isOwner = app.workspace?.role === "restaurant_manager";
+  const allowed = Object.keys(STAT_METRICS).filter((k) => isOwner || !STAT_METRICS[k].owner);
+  let selected = statSelected().filter((k) => allowed.includes(k));
+  if (!selected.length) selected = allowed.slice(0, 4);
+  if (!allowed.includes(statState.metric)) statState.metric = selected[0];
+  const range = statRange(statState.period);
+  const compareRange = statCompareRange(range, statState.compare);
+  const metricKey = statState.metric;
+  const chart = statChart(metricKey, range, compareRange);
+  const cards = selected.map((key) => {
+    const value = statValue(key, range);
+    const prev = compareRange ? statValue(key, compareRange) : null;
+    const delta = statDelta(value, prev, STAT_METRICS[key].kind);
+    return `<button type="button" class="metric stat-card ${key === metricKey ? "active" : ""}" data-stat-metric="${key}">
+      <div class="metric-head"><span>${escapeHTML(STAT_METRICS[key].title)}</span><b class="metric-symbol">${STAT_METRICS[key].symbol}</b></div>
+      <strong>${escapeHTML(statFormat(key, value))}</strong><small class="stat-delta ${delta.tone}">${escapeHTML(delta.text)}</small></button>`;
+  }).join("");
+  const payments = (app.data.paymentRecords || []).filter((p) => statInRange(dateFromSwift(p.createdAt), range));
   const productSales = {};
-  Object.values(app.data.tableSaleItems).flat().forEach((item) => {
+  Object.values(app.data.tableSaleItems || {}).flat().forEach((item) => {
     productSales[item.name] = (productSales[item.name] || 0) + Number(item.quantity || 1);
   });
   const topProducts = Object.entries(productSales).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  const rhythmInsight = weeklyRhythmInsight();
-  const recap = annualRecap(payments);
+  const hasData = chart.cur.some((p) => p.value > 0);
   $("view").innerHTML = `
-    <div class="page-tools"><div><h2>Betriebsstatistik</h2><p>Aus den synchronisierten Haviko-Vorgängen.</p></div></div>
-    <div class="metric-grid">
-      ${metric("Erfasster Umsatz", formatCurrency(revenue || tableRevenue), `${payments.length} Zahlungen`)}
-      ${metric("Reservierungsgäste", String(reservationGuests), `${app.data.reservations.length} Buchungen`)}
-      ${metric("Bons", String(app.data.tickets.length), `${app.data.tickets.filter((item) => item.status === "Serviert").length} serviert`)}
-      ${metric("Bewertung", reviewAverage(), `${app.reviews.length || app.data.guestReviews.length} Rückmeldungen`)}
-    </div>
-    ${rhythmInsight ? `<div class="compact-row no-icon"><div class="activity-copy"><strong>Wochenrhythmus</strong><span>${escapeHTML(rhythmInsight)}</span></div></div>` : ""}
+    <div class="page-tools stat-tools"><div><h2>Statistiken</h2><p>Aus den synchronisierten Haviko-Vorgängen. Zeitzone: ${escapeHTML(Intl.DateTimeFormat().resolvedOptions().timeZone)}.</p></div>
+      <div class="stat-filters">
+        <label>Zeitraum <select id="stat-period">${STAT_PERIODS.map(([v, l]) => `<option value="${v}" ${v === statState.period ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label>Vergleich <select id="stat-compare">${STAT_COMPARE.map(([v, l]) => `<option value="${v}" ${v === statState.compare ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <button type="button" class="secondary" id="stat-customize">Kennzahlen anpassen</button>
+        <button type="button" class="secondary" id="stat-csv">CSV-Export</button>
+      </div></div>
+    <div class="metric-grid">${cards}</div>
+    <section class="section"><header class="section-header"><h2>${escapeHTML(STAT_METRICS[metricKey].title)} pro Tag</h2>
+      <span class="stat-legend"><i class="lg cur"></i>Gewählter Zeitraum ${compareRange ? '<i class="lg prev"></i>Vergleich' : ""}</span></header>
+      <div class="section-body">${hasData ? chart.svg : emptyHTML("Keine Daten im Zeitraum", "Wähle einen anderen Zeitraum oder warte auf die ersten Vorgänge.")}</div></section>
     <div class="split-layout">
       <section class="section"><header class="section-header"><h2>Meistbestellte Produkte</h2></header><div class="section-body compact-list">
         ${topProducts.length ? topProducts.map(([name, quantity], index) => `
-          <div class="compact-row"><span class="activity-icon">${index + 1}</span><div class="activity-copy"><strong>${escapeHTML(name)}</strong><span>Bestellmenge</span></div><strong>${quantity}</strong></div>`).join("") : emptyHTML("Noch keine Produktdaten", "Nach den ersten Bestellungen entsteht hier die Auswertung.")}
+          <div class="compact-row"><span class="activity-icon">${index + 1}</span><div class="activity-copy"><strong>${escapeHTML(name)}</strong><span>Bestellmenge (gesamt)</span></div><strong>${quantity}</strong></div>`).join("") : emptyHTML("Noch keine Produktdaten", "Nach den ersten Bestellungen entsteht hier die Auswertung.")}
       </div></section>
-      <section class="section"><header class="section-header"><h2>Zahlungsarten</h2></header><div class="section-body compact-list">
-        ${paymentMethodRows(payments)}
-      </div></section>
+      <section class="section"><header class="section-header"><h2>Zahlungsarten im Zeitraum</h2></header><div class="section-body compact-list">${paymentMethodRows(payments)}</div></section>
     </div>
+    <div id="stat-insights"></div>`;
+  renderAnalyticsInsights();
+  $("stat-period").onchange = (e) => { statState.period = e.target.value; renderAnalytics(); };
+  $("stat-compare").onchange = (e) => { statState.compare = e.target.value; renderAnalytics(); };
+  document.querySelectorAll("[data-stat-metric]").forEach((el) => { el.onclick = () => { statState.metric = el.dataset.statMetric; renderAnalytics(); }; });
+  $("stat-csv").onclick = () => {
+    const blob = new Blob(["﻿" + statCSV(range, compareRange, selected)], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `haviko-statistik-${statState.period}.csv`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  $("stat-customize").onclick = () => {
+    openModal({
+      eyebrow: "Statistiken", title: "Kennzahlen anpassen",
+      body: `<div class="detail-list">${allowed.map((k) => `<label class="stat-pick"><input type="checkbox" value="${k}" ${selected.includes(k) ? "checked" : ""}> ${escapeHTML(STAT_METRICS[k].title)}</label>`).join("")}</div>`,
+      footer: `<button class="secondary" type="button" data-modal-action="stat-reset">Standard</button><button class="primary" type="button" data-modal-action="stat-save">Speichern</button>`
+    });
+  };
+}
+
+function renderAnalyticsInsights() {
+  const payments = app.data.paymentRecords || [];
+  const revenue = payments.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const rhythmInsight = weeklyRhythmInsight();
+  const recap = annualRecap(payments);
+  const box = $("stat-insights");
+  if (!box) return;
+  box.innerHTML = `
+    ${rhythmInsight ? `<div class="compact-row no-icon"><div class="activity-copy"><strong>Wochenrhythmus</strong><span>${escapeHTML(rhythmInsight)}</span></div></div>` : ""}
     <section class="section"><header class="section-header"><h2>Reservierungsherkunft</h2></header><div class="section-body compact-list">
       ${reservationSourceRows()}
     </div></section>
@@ -3342,8 +3494,7 @@ function renderAnalytics() {
       ${recap.bestDayEntry ? `<div class="compact-row no-icon"><div class="activity-copy"><strong>Bester Tag</strong><span>${recap.bestDayEntry[0]} · ${formatCurrency(recap.bestDayEntry[1])}</span></div></div>` : ""}
       ${recap.topProductEntry ? `<div class="compact-row no-icon"><div class="activity-copy"><strong>Beliebtestes Gericht</strong><span>${escapeHTML(recap.topProductEntry[0])} (${recap.topProductEntry[1]}×)</span></div></div>` : ""}
     </div></section>
-    <section class="section" id="benchmark-section"></section>
-  `;
+    <section class="section" id="benchmark-section"></section>`;
   loadIndustryBenchmark().then((benchmark) => {
     if (!benchmark || !benchmark.participantCount) return;
     const averageOrderValue = payments.length ? revenue / payments.length : 0;
@@ -6601,6 +6752,13 @@ function handleModalClick(event) {
       .then(() => toast("Kopiert", "Die Restaurantkennung liegt in der Zwischenablage.", "success"))
       .catch(() => toast("Nicht kopiert", "Bitte kopiere die Kennung manuell.", "error"));
   }
+  if (action === "stat-save") {
+    const picked = [...document.querySelectorAll(".stat-pick input:checked")].map((el) => el.value);
+    if (picked.length) statSave(picked);
+    closeModal();
+    renderAnalytics();
+  }
+  if (action === "stat-reset") { localStorage.removeItem(statStorageKey()); closeModal(); renderAnalytics(); }
   if (action === "logout") {
     closeModal();
     logout();

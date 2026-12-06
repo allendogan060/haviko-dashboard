@@ -1177,3 +1177,24 @@ dialog::backdrop { background: rgba(7,28,23,0.52); backdrop-filter: blur(3px); }
 .sidebar-footer .footer-links { justify-content: flex-start; gap: 10px; font-size: 11px; }
 .sidebar-footer .footer-links a:link, .sidebar-footer .footer-links a:visited { color: rgba(255,255,255,0.45); }
 .sidebar-footer .footer-links a:hover { color: white; }
+
+/* Statistikzentrale */
+.stat-tools { align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.stat-filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.stat-filters label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.stat-filters select { min-height: 40px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px; background: var(--surface); color: var(--ink); font: inherit; }
+.stat-card { text-align: left; cursor: pointer; border: 1px solid var(--line); font: inherit; }
+.stat-card.active { border-color: var(--action); box-shadow: 0 0 0 2px var(--action-soft); }
+.stat-delta { display: block; margin-top: 2px; }
+.stat-delta.up { color: var(--action); }
+.stat-delta.down { color: var(--red); }
+.stat-chart { width: 100%; height: auto; display: block; }
+.chart-grid { stroke: var(--line); stroke-width: 1; }
+.chart-axis { fill: var(--muted); font-size: 11px; }
+.chart-line { fill: none; stroke: var(--action); stroke-width: 2.5; stroke-linejoin: round; }
+.chart-prev { fill: none; stroke: #b9c4c0; stroke-width: 2; stroke-dasharray: 5 4; }
+.chart-dot { fill: var(--action); stroke: #fff; stroke-width: 1.5; cursor: pointer; }
+.stat-legend { display: inline-flex; gap: 14px; align-items: center; font-size: 12px; color: var(--muted); }
+.stat-legend .lg { display: inline-block; width: 16px; height: 3px; border-radius: 2px; background: var(--action); margin-right: 5px; vertical-align: middle; }
+.stat-legend .lg.prev { background: #b9c4c0; margin-left: 4px; }
+.stat-pick { display: flex; gap: 10px; align-items: center; padding: 8px 0; }
