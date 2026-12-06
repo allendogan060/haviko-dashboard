@@ -1119,7 +1119,7 @@ function navButton(route, mobile = false) {
   const title = mobile ? (mobileTitles[route.id] || route.title) : route.title;
   return `
     <button class="nav-button ${app.route === route.id ? "selected" : ""}"
-      type="button" data-route="${route.id}" aria-current="${app.route === route.id ? "page" : "false"}" aria-label="${escapeHTML(route.title)}">
+      type="button" data-route="${escapeHTML(route.id)}" aria-current="${app.route === route.id ? "page" : "false"}" aria-label="${escapeHTML(route.title)}">
       ${bzIcon(BZ_ROUTE_ICONS[route.id] || "grid", "nav-ic")}
       <span class="nav-label">${escapeHTML(title)}</span>
       ${count && !mobile ? `<span class="nav-count">${count}</span>` : ""}
@@ -2213,7 +2213,7 @@ function renderTableGrid(tables, date = new Date()) {
       const tone = table.status === "besetzt" ? "occ" : table.status === "reserviert" ? "res" : table.status === "reinigen" ? "clean" : "free";
       const name = table.number ? `${table.name} · ${table.number}` : table.name;
       return `
-        <button class="bz-ttile ${tone}" type="button" data-table-id="${table.id}">
+        <button class="bz-ttile ${tone}" type="button" data-table-id="${escapeHTML(table.id)}">
           <div class="bz-ttile-head"><strong>${escapeHTML(name)}</strong>${reservation?.notes ? `<span class="bz-note">${bzIcon("report")}</span>` : ""}</div>
           ${reservation ? `
             <span class="bz-tname ${seated ? "" : "orange"}">${escapeHTML(reservation.name)}</span>
@@ -2236,7 +2236,7 @@ function renderTableList(tables, date = new Date()) {
       const total = table.status === "besetzt" ? tableRunningTotal(table.id) : 0;
       const name = table.number ? `${table.name} · ${table.number}` : table.name;
       return `
-        <button class="bz-lrow" type="button" data-table-id="${table.id}">
+        <button class="bz-lrow" type="button" data-table-id="${escapeHTML(table.id)}">
           <span class="bz-licon" style="color:${tableStatusColor(table.status)}">${bzIcon("table")}</span>
           <span class="bz-lcopy"><strong>${escapeHTML(name)}</strong><small>${table.guests ? `${table.guests}/${table.capacity} Gäste` : `bis ${table.capacity} Gäste`} · ${escapeHTML(table.area)}${reservation ? ` · ${escapeHTML(reservation.name)}` : ""}</small></span>
           ${total ? `<span class="bz-ttotal">${formatCurrency(total)}</span>` : ""}
@@ -2306,8 +2306,8 @@ function renderQrOrderCards() {
         <ul class="bz-qritems">${(order.items || []).map((item) => `<li><span>${Number(item.quantity)}× ${escapeHTML(item.name)}<small>${escapeHTML(item.station || "")}</small></span><b>${money(Number(item.price) * Number(item.quantity))}</b></li>`).join("")}</ul>
         ${order.note ? `<p class="bz-qrnote">${bzIcon("report")}${escapeHTML(order.note)}</p>` : ""}
         <div class="bz-orow-foot"><b>${money(order.total)}</b>
-          <span style="display:flex;gap:8px"><button class="bz-pillbtn ghostdark" type="button" data-qr-decline="${order.id}">Ablehnen</button>
-          <button class="bz-pillbtn green" type="button" data-qr-accept="${order.id}">${bzIcon("check")}Annehmen & bonieren</button></span></div>
+          <span style="display:flex;gap:8px"><button class="bz-pillbtn ghostdark" type="button" data-qr-decline="${escapeHTML(order.id)}">Ablehnen</button>
+          <button class="bz-pillbtn green" type="button" data-qr-accept="${escapeHTML(order.id)}">${bzIcon("check")}Annehmen & bonieren</button></span></div>
       </article>`;
     }).join("")}</div>`;
 }
@@ -2465,7 +2465,7 @@ function renderOrders() {
       <div class="bz-seg wide">
         ${stages.map((item) => {
           const count = (app.data.tickets || []).filter((t) => item.id === "working" ? (t.status === "Neu" || t.status === "In Zubereitung") : item.id === "ready" ? t.status === "Fertig" : false).length;
-          return `<button class="${item.id === stage ? "on" : ""}" type="button" data-order-stage="${item.id}">${bzIcon(item.icon)}<span>${item.title}${count ? ` · ${count}` : ""}</span></button>`;
+          return `<button class="${item.id === stage ? "on" : ""}" type="button" data-order-stage="${escapeHTML(item.id)}">${bzIcon(item.icon)}<span>${item.title}${count ? ` · ${count}` : ""}</span></button>`;
         }).join("")}
       </div>
       ${forecast ? `<div class="bz-hint">${bzIcon("flame")}<span>${escapeHTML(forecast)}</span></div>` : ""}
@@ -2487,8 +2487,8 @@ function renderOrders() {
               <ul>${(ticket.lineItems?.length ? ticket.lineItems : (ticket.items || []).map((name) => ({ name, quantity: "" }))).map((item) => `
                 <li class="${item.status === "Fertig" ? "done" : ""}">${bzIcon(item.status === "Fertig" ? "check" : "tray")}<span>${item.quantity ? `${Number(item.quantity)}× ` : ""}${escapeHTML(item.name)}${item.extras?.length ? ` · ${escapeHTML(item.extras.join(", "))}` : ""}${item.notes ? `<small>${escapeHTML(item.notes)}</small>` : ""}</span></li>`).join("")}
               </ul>
-              ${stage === "ready" ? `<div class="bz-orow-foot"><span>${bzIcon("chev")}Zu ${escapeHTML(ticket.table)}${ticket.area ? ` · ${escapeHTML(ticket.area)}` : ""}</span><button class="bz-pillbtn green" type="button" data-ticket-collect="${ticket.id}">${bzIcon("check")}Abgeholt</button></div>` : ""}
-              ${stage === "working" ? `<div class="bz-orow-foot"><span></span><button class="bz-pillbtn" type="button" data-ticket-advance="${ticket.id}">${ticket.status === "Neu" ? "Zubereitung starten" : "Fertig melden"}</button></div>` : ""}
+              ${stage === "ready" ? `<div class="bz-orow-foot"><span>${bzIcon("chev")}Zu ${escapeHTML(ticket.table)}${ticket.area ? ` · ${escapeHTML(ticket.area)}` : ""}</span><button class="bz-pillbtn green" type="button" data-ticket-collect="${escapeHTML(ticket.id)}">${bzIcon("check")}Abgeholt</button></div>` : ""}
+              ${stage === "working" ? `<div class="bz-orow-foot"><span></span><button class="bz-pillbtn" type="button" data-ticket-advance="${escapeHTML(ticket.id)}">${ticket.status === "Neu" ? "Zubereitung starten" : "Fertig melden"}</button></div>` : ""}
             </div>`).join("")}
           ${group.items.length > 1 && stage === "ready" ? `<button class="bz-pillbtn green wide" type="button" data-ticket-collect-all="${escapeHTML(group.orderNumber)}" data-table="${escapeHTML(group.table)}">${bzIcon("check")}Alles für ${escapeHTML(group.table)} abgeholt</button>` : ""}
           ${group.serviceName ? `<p class="bz-muted">${bzIcon("team")}Bestellt von ${escapeHTML(group.serviceName)}</p>` : ""}
@@ -2652,7 +2652,7 @@ function openCounterCheckout() {
         <div class="bz-pay-total"><small>Summe</small><strong>${formatCurrency(total)}</strong></div>
         <div class="bz-bon">${app.counterCart.map((item) => `<div class="bz-bonrow"><span>${Number(item.quantity || 1)}× ${escapeHTML(item.name)}</span><strong>${formatCurrency(Number(item.price || 0) * Number(item.quantity || 1))}</strong></div>`).join("")}</div>
         <div class="bz-methods">
-          ${methods.map((method) => `<button class="bz-method ${method.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${method.id}" data-table="counter">${bzIcon(bzMethodIcon(method))}<span>${escapeHTML(method.name)}</span></button>`).join("")}
+          ${methods.map((method) => `<button class="bz-method ${method.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${escapeHTML(method.id)}" data-table="counter">${bzIcon(bzMethodIcon(method))}<span>${escapeHTML(method.name)}</span></button>`).join("")}
         </div>
         ${bzIsVoucher(counterMethod) ? `<label class="field"><span>Gutscheincode</span><input id="pay-voucher" type="text" autocomplete="off" value="${escapeHTML(app.payDraft?.voucher || "")}"></label>` : ""}
         <p class="bz-muted">Der Beleg wird über die TSE signiert, genau wie in der App.</p>
@@ -2833,8 +2833,8 @@ function renderExtensions() {
       <span class="bz-ricon" style="--rc:#0a8f70">${bzIcon(item.icon)}</span>
       <div style="flex:1"><strong>${item.title}</strong><div style="color:var(--muted,#6c7471);font-size:13px">${item.summary}</div></div>
       ${isActive
-        ? `<span class="badge">Aktiv</span><button class="secondary" type="button" data-action="ext-ask-deactivate" data-id="${item.id}">Deaktivieren</button>`
-        : `<button class="primary" type="button" data-action="ext-activate" data-id="${item.id}">Hinzufügen</button>`}
+        ? `<span class="badge">Aktiv</span><button class="secondary" type="button" data-action="ext-ask-deactivate" data-id="${escapeHTML(item.id)}">Deaktivieren</button>`
+        : `<button class="primary" type="button" data-action="ext-activate" data-id="${escapeHTML(item.id)}">Hinzufügen</button>`}
     </article>`;
   const percent = Number(app.ext.summary?.commission_percent ?? promo.ads_commission_percent ?? 5);
   const coupons = app.ext.coupons || [];
@@ -2850,7 +2850,7 @@ function renderExtensions() {
       <button class="secondary" type="button" data-action="ext-save-discount">Rabatt speichern</button>
       <h3 style="margin:22px 0 8px">Gutscheincodes</h3>
       ${coupons.length ? `<table class="data-table"><thead><tr><th>Code</th><th>Vorteil</th><th>Gültig bis</th><th>Eingelöst</th><th>Status</th><th></th></tr></thead><tbody>
-        ${coupons.map((c) => `<tr><td><strong>${escapeHTML(c.code)}</strong></td><td>${c.kind === "percent" ? `${Number(c.value)} %` : formatCurrency(Number(c.value))}</td><td>${c.valid_until ? formatDate(c.valid_until, { day: "2-digit", month: "2-digit", year: "numeric" }) : "unbegrenzt"}</td><td>${c.uses}${c.max_uses ? ` / ${c.max_uses}` : ""}</td><td>${c.is_active ? "Aktiv" : "Aus"}</td><td><button class="secondary" type="button" data-action="ext-edit-coupon" data-id="${c.id}">Bearbeiten</button> <button class="secondary" type="button" data-action="ext-delete-coupon" data-id="${c.id}">Löschen</button></td></tr>`).join("")}
+        ${coupons.map((c) => `<tr><td><strong>${escapeHTML(c.code)}</strong></td><td>${c.kind === "percent" ? `${Number(c.value)} %` : formatCurrency(Number(c.value))}</td><td>${c.valid_until ? formatDate(c.valid_until, { day: "2-digit", month: "2-digit", year: "numeric" }) : "unbegrenzt"}</td><td>${c.uses}${c.max_uses ? ` / ${c.max_uses}` : ""}</td><td>${c.is_active ? "Aktiv" : "Aus"}</td><td><button class="secondary" type="button" data-action="ext-edit-coupon" data-id="${escapeHTML(c.id)}">Bearbeiten</button> <button class="secondary" type="button" data-action="ext-delete-coupon" data-id="${escapeHTML(c.id)}">Löschen</button></td></tr>`).join("")}
       </tbody></table>` : `<p>Noch keine Gutscheincodes.</p>`}
       <button class="primary" type="button" data-action="ext-edit-coupon" data-id="" style="margin-top:12px">Neuen Code erstellen</button>
     </section>` : ""}
@@ -2879,7 +2879,7 @@ function handleExtensionAction(action, data) {
       eyebrow: "Erweiterungen",
       title: `${item?.title || "Erweiterung"} deaktivieren?`,
       body: `<p>Die Funktion wird ausgeblendet und im Gastportal nicht mehr angezeigt. Daten und Einstellungen bleiben erhalten.</p>`,
-      footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="ext-confirm-deactivate" data-id="${id}">Deaktivieren</button>`
+      footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="ext-confirm-deactivate" data-id="${escapeHTML(id)}">Deaktivieren</button>`
     });
   }
   if (action === "ext-toggle-discount") saveExtensionPromo({ discount_enabled: document.querySelector('[data-action="ext-toggle-discount"]').checked });
@@ -2913,7 +2913,7 @@ function openExtensionCouponEditor(id) {
           <label class="check-row"><input id="ext-coupon-active" type="checkbox" ${coupon.is_active === false ? "" : "checked"}><span>Aktiv</span></label>
         </div>
       </form>`,
-    footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="ext-save-coupon" data-id="${coupon.id || ""}">Speichern</button>`
+    footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="ext-save-coupon" data-id="${escapeHTML(coupon.id || "")}">Speichern</button>`
   });
 }
 
@@ -2963,7 +2963,7 @@ const BZ_RES_STATUS = [
 function bzResRow(reservation, showTime = true) {
   const meta = BZ_RES_STATUS.find((item) => item.status === reservation.status) || BZ_RES_STATUS[2];
   return `
-    <button class="bz-lrow" type="button" data-reservation-id="${reservation.id}">
+    <button class="bz-lrow" type="button" data-reservation-id="${escapeHTML(reservation.id)}">
       <span class="bz-ricon" style="--rc:${meta.color}">${bzIcon(meta.icon)}</span>
       <span class="bz-lcopy"><strong>${escapeHTML(reservation.name)}</strong><small>${Number(reservation.guests || 0)} Gäste · ${escapeHTML(reservation.table || "Ohne Tisch")}</small><em style="color:${meta.color}">${escapeHTML(reservation.status)}</em></span>
       ${showTime ? `<b class="bz-rtime">${formatDate(reservation.time, { hour: "2-digit", minute: "2-digit" })}</b>` : ""}
@@ -3068,7 +3068,7 @@ function renderAvailability() {
         <tbody>${days.map((day) => {
           const window = day.windows?.[0] || { startMinutes: 18 * 60, endMinutes: 21 * 60 };
           return `
-            <tr data-availability-day="${day.id}">
+            <tr data-availability-day="${escapeHTML(day.id)}">
               <td><strong>${weekdayName(day.id)}</strong></td>
               <td><label class="switch"><input id="availability-day-${day.id}" type="checkbox" ${day.isOpen ? "checked" : ""}><span></span></label></td>
               <td><input id="availability-start-${day.id}" type="time" value="${timeFromMinutes(window.startMinutes)}"></td>
@@ -3201,12 +3201,12 @@ function renderProducts() {
       const available = product.isAvailable !== false;
       return `
         <div class="bz-lrow bz-prodrow ${available ? "" : "soldout"}">
-          <button class="bz-prodmain" type="button" data-product-id="${product.id}">
+          <button class="bz-prodmain" type="button" data-product-id="${escapeHTML(product.id)}">
             <span class="bz-picon" style="--pc:${color}">${bzIcon(/getränk|drink|bar/i.test(product.category + product.station) ? "tray" : "menu")}</span>
             <span class="bz-lcopy"><strong>${escapeHTML(product.name)}</strong>${available ? "" : `<em class="red">AUSVERKAUFT</em>`}<small>${escapeHTML(product.station || "")} · ${Number(product.taxRate || 0)} % MwSt.</small>${issue ? `<em class="orange">${escapeHTML(issue)}</em>` : ""}${product.allergens?.length ? `<small>Allergene: ${escapeHTML(product.allergens.join(", "))}</small>` : ""}</span>
             <b class="bz-pprice">${formatCurrency(product.price)}</b>
           </button>
-          ${canManage() ? `<button class="bz-chip ${available ? "" : "on"}" type="button" data-product-toggle="${product.id}">${available ? "Ausverkauft" : "Verfügbar"}</button>` : ""}
+          ${canManage() ? `<button class="bz-chip ${available ? "" : "on"}" type="button" data-product-toggle="${escapeHTML(product.id)}">${available ? "Ausverkauft" : "Verfügbar"}</button>` : ""}
         </div>`;
     }).join("")}</div></div>`;
   }).join("");
@@ -3322,7 +3322,7 @@ function renderTeam() {
         const color = roleColor(role);
         return `<div class="bz-group"><h4 style="color:${color}">${escapeHTML(role)} · ${members.length}</h4><div class="bz-list">${members.map((member) => {
           const isActive = member.isActive !== false;
-          return `<button class="bz-lrow ${isActive ? "" : "soldout"}" type="button" data-member-id="${member.id}">
+          return `<button class="bz-lrow ${isActive ? "" : "soldout"}" type="button" data-member-id="${escapeHTML(member.id)}">
             <span class="bz-avatar" style="--rc:${color}">${memberInitials(member.name)}</span>
             <span class="bz-lcopy"><strong>${escapeHTML(member.name)}</strong><small>${escapeHTML(member.phone || member.email || "Keine Kontaktdaten")}</small>${isActive ? "" : `<em class="red">Deaktiviert</em>`}</span>
             ${member.id === app.data.currentMemberID ? `<span class="bz-tag">Du</span>` : ""}
@@ -3333,7 +3333,7 @@ function renderTeam() {
       <div class="bz-group"><h4>Geräte · ${app.data.devices.length}</h4>
         ${app.data.devices.length ? `<div class="bz-list">${app.data.devices.map((device) => {
           const station = app.data.stations.find((item) => item.id === device.stationID);
-          return `<button class="bz-lrow" type="button" data-device-id="${device.id}">
+          return `<button class="bz-lrow" type="button" data-device-id="${escapeHTML(device.id)}">
             <span class="bz-ricon" style="--rc:#2878c7">${bzIcon(device.kind === "Küchenanzeige" ? "flame" : "card")}</span>
             <span class="bz-lcopy"><strong>${escapeHTML(device.name)}</strong><small>${device.kind === "Küchenanzeige" ? "Stationsdisplay" : "Kasse"}${station ? ` · ${escapeHTML(station.name)}` : ""} · Anmeldung: ${escapeHTML(device.loginName || device.name)}</small></span>
             ${bzIcon("chev", "chev")}
@@ -3426,8 +3426,8 @@ function renderScheduleGrid() {
                   );
                   return `<td>
                     <button class="schedule-cell${shift ? " filled" : ""}" type="button"
-                      data-schedule-cell="1" data-member-id="${member.id}" data-date="${localDateInput(date)}"
-                      ${shift ? `data-shift-id="${shift.id}"` : ""}
+                      data-schedule-cell="1" data-member-id="${escapeHTML(member.id)}" data-date="${localDateInput(date)}"
+                      ${shift ? `data-shift-id="${escapeHTML(shift.id)}"` : ""}
                       style="${shift ? `border-color:${roleColor(member.role)};background:color-mix(in srgb, ${roleColor(member.role)} 12%, white);` : ""}">
                       ${shift ? `${formatDate(shift.start, { hour: "2-digit", minute: "2-digit" })}–${formatDate(shift.end, { hour: "2-digit", minute: "2-digit" })}` : "+"}
                     </button>
@@ -4406,7 +4406,7 @@ function renderStations() {
     </section>
     <section class="section table-section">
       ${app.data.stations.length ? `<table class="data-table"><thead><tr><th>Name</th><th>Ausgabeweg</th><th>Warnzeit</th><th>Status</th><th></th></tr></thead><tbody>
-        ${app.data.stations.map((station) => `<tr class="${station.isActive === false ? "is-disabled" : ""}"><td><strong>${escapeHTML(station.name)}</strong></td><td>${station.defaultMode === "digital" ? "Digitales Stationsdisplay" : "Bondruck"}</td><td>${Number(station.warningMinutes || 12)} Min.</td><td>${station.isActive ? `<span class="badge green">Aktiv</span>` : `<span class="badge red">Deaktiviert</span>`}</td><td><div class="row-actions"><button class="row-button" type="button" data-station-id="${station.id}">Bearbeiten</button></div></td></tr>`).join("")}
+        ${app.data.stations.map((station) => `<tr class="${station.isActive === false ? "is-disabled" : ""}"><td><strong>${escapeHTML(station.name)}</strong></td><td>${station.defaultMode === "digital" ? "Digitales Stationsdisplay" : "Bondruck"}</td><td>${Number(station.warningMinutes || 12)} Min.</td><td>${station.isActive ? `<span class="badge green">Aktiv</span>` : `<span class="badge red">Deaktiviert</span>`}</td><td><div class="row-actions"><button class="row-button" type="button" data-station-id="${escapeHTML(station.id)}">Bearbeiten</button></div></td></tr>`).join("")}
       </tbody></table>` : emptyHTML("Noch keine Station", "Lege Küche, Bar oder eine eigene Station an.")}
     </section>
   `;
@@ -4734,7 +4734,7 @@ function settingsGeraeteTab() {
                 <td>${escapeHTML(printer.transport === "Bluetooth" ? "Bluetooth" : printer.transport === "Testdrucker" ? "Testdrucker" : "WLAN")}${printer.endpoint ? ` · ${escapeHTML(printer.endpoint)}` : ""}</td>
                 <td>${escapeHTML(station?.name || "–")}</td>
                 <td>${printer.isActive === false ? `<span class="badge red">Deaktiviert</span>` : `<span class="badge green">Aktiv</span>`}</td>
-                <td><div class="row-actions"><button class="row-button" type="button" data-printer-id="${printer.id}">Bearbeiten</button></div></td>
+                <td><div class="row-actions"><button class="row-button" type="button" data-printer-id="${escapeHTML(printer.id)}">Bearbeiten</button></div></td>
               </tr>`;
             }).join("")}
           </tbody>
@@ -4993,7 +4993,7 @@ function renderSettings() {
   $("view").innerHTML = `
     <div class="page-tools"><div><h2>Einstellungen</h2><p>Restaurant, Online-Buchung und Kassenvorbereitung.</p></div></div>
     <div class="filter-row" role="tablist" aria-label="Einstellungen">
-      ${SETTINGS_TABS.map((item) => `<button class="filter-button ${item.id === tab ? "selected" : ""}" type="button" data-settings-tab="${item.id}">${escapeHTML(item.title)}</button>`).join("")}
+      ${SETTINGS_TABS.map((item) => `<button class="filter-button ${item.id === tab ? "selected" : ""}" type="button" data-settings-tab="${escapeHTML(item.id)}">${escapeHTML(item.title)}</button>`).join("")}
     </div>
     <div class="settings-layout">
       ${panels[tab]()}
@@ -5271,7 +5271,7 @@ function closeModal() {
 
 function moreMenuList(items) {
   return `<div class="bz-sheet-actions">${items.map((route) => `
-    <button class="bz-sheet-action" type="button" data-route="${route.id}">
+    <button class="bz-sheet-action" type="button" data-route="${escapeHTML(route.id)}">
       <span class="ic">${bzIcon(BZ_ROUTE_ICONS[route.id] || "grid")}</span><span class="tx"><b>${escapeHTML(route.title)}</b></span>${bzIcon("chev", "chev")}
     </button>`).join("")}</div>`;
 }
@@ -5323,15 +5323,15 @@ function openTable(tableID) {
         <input id="walkin-guests" type="number" min="1" max="${capacity}" value="${Math.min(2, capacity)}">
         <button type="button" onclick="const i=document.getElementById('walkin-guests');i.value=Math.min(${capacity},Number(i.value)+1)">+</button>
       </div>
-      ${action("team", "Gäste platzieren", `Laufkundschaft an ${escapeHTML(name)}`, `data-modal-action="walkin" data-id="${table.id}" ${cashDay ? "" : "disabled"}`, "accent")}
-      ${reservation ? action("calendar", `${escapeHTML(reservation.name)} platzieren`, `${Number(reservation.guests)} Personen · ${formatDate(reservation.time, { hour: "2-digit", minute: "2-digit" })} Uhr`, `data-modal-action="place-reservation" data-id="${reservation.id}" ${cashDay ? "" : "disabled"}`) : ""}`;
+      ${action("team", "Gäste platzieren", `Laufkundschaft an ${escapeHTML(name)}`, `data-modal-action="walkin" data-id="${escapeHTML(table.id)}" ${cashDay ? "" : "disabled"}`, "accent")}
+      ${reservation ? action("calendar", `${escapeHTML(reservation.name)} platzieren`, `${Number(reservation.guests)} Personen · ${formatDate(reservation.time, { hour: "2-digit", minute: "2-digit" })} Uhr`, `data-modal-action="place-reservation" data-id="${escapeHTML(reservation.id)}" ${cashDay ? "" : "disabled"}`) : ""}`;
   } else if (table.status === "besetzt") {
     actions += `
-      ${action("tray", "Bonieren", "Produkte bestellen und an Küche/Bar senden", `data-modal-action="order" data-id="${table.id}"`, "accent")}
-      ${action("card", open > 0.004 ? `Bezahlen · ${formatCurrency(open)}` : "Bezahlen", open > 0.004 ? "Kassieren mit TSE-Beleg" : "Noch nichts boniert", `data-modal-action="pay" data-id="${table.id}" ${open > 0.004 ? "" : "disabled"}`)}
-      ${open <= 0.004 ? action("lock", "Tisch freigeben", "Gäste sind gegangen", `data-modal-action="end-visit" data-id="${table.id}"`) : ""}`;
+      ${action("tray", "Bonieren", "Produkte bestellen und an Küche/Bar senden", `data-modal-action="order" data-id="${escapeHTML(table.id)}"`, "accent")}
+      ${action("card", open > 0.004 ? `Bezahlen · ${formatCurrency(open)}` : "Bezahlen", open > 0.004 ? "Kassieren mit TSE-Beleg" : "Noch nichts boniert", `data-modal-action="pay" data-id="${escapeHTML(table.id)}" ${open > 0.004 ? "" : "disabled"}`)}
+      ${open <= 0.004 ? action("lock", "Tisch freigeben", "Gäste sind gegangen", `data-modal-action="end-visit" data-id="${escapeHTML(table.id)}"`) : ""}`;
   } else if (table.status === "reinigen") {
-    actions += action("check", "Tisch ist sauber", "Wieder als frei markieren", `data-modal-action="cleaned" data-id="${table.id}"`, "accent");
+    actions += action("check", "Tisch ist sauber", "Wieder als frei markieren", `data-modal-action="cleaned" data-id="${escapeHTML(table.id)}"`, "accent");
   }
   const body = `
     <div class="bz-sheet-head ${table.status === "besetzt" ? "occ" : table.status === "reserviert" ? "res" : ""}">
@@ -5485,7 +5485,7 @@ function openPayment(tableID) {
         ${paid > 0.004 ? `<p class="bz-muted">Bereits bezahlt: ${formatCurrency(paid)}</p>` : ""}
         ${items.length ? `<div class="bz-bon">${items.map((item) => `<div class="bz-bonrow"><span>${Number(item.quantity || 1)}× ${escapeHTML(item.name)}</span><strong>${formatCurrency(Number(item.price || 0) * Number(item.quantity || 1))}</strong></div>`).join("")}</div>` : ""}
         <div class="bz-methods">
-          ${methods.map((m) => `<button class="bz-method ${m.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${m.id}" data-table="${tableID}">${bzIcon(bzMethodIcon(m))}<span>${escapeHTML(m.name)}</span></button>`).join("") || `<p class="bz-muted">Keine Zahlungsart aktiv.</p>`}
+          ${methods.map((m) => `<button class="bz-method ${m.id === app.payMethodID ? "on" : ""}" type="button" data-modal-action="pay-method" data-id="${escapeHTML(m.id)}" data-table="${tableID}">${bzIcon(bzMethodIcon(m))}<span>${escapeHTML(m.name)}</span></button>`).join("") || `<p class="bz-muted">Keine Zahlungsart aktiv.</p>`}
         </div>
         <label class="field"><span>Betrag (weniger als offen = Teilzahlung)</span>
           <div class="bz-amountrow">
@@ -5496,7 +5496,7 @@ function openPayment(tableID) {
         </label>
         ${bzIsVoucher(method) ? `<label class="field"><span>Gutscheincode</span><input id="pay-voucher" type="text" autocomplete="off" placeholder="z. B. HAVIKO-1234" value="${escapeHTML(draft.voucher || "")}"></label>` : ""}
         ${bzIsInvoice(method) ? (companies.length
-          ? `<label class="field"><span>Firma</span><select id="pay-company">${companies.map((c) => `<option value="${c.id}" ${draft.company === c.id ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")}</select></label>`
+          ? `<label class="field"><span>Firma</span><select id="pay-company">${companies.map((c) => `<option value="${escapeHTML(c.id)}" ${draft.company === c.id ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")}</select></label>`
           : `<div class="inline-alert"><strong>Keine Firma angelegt</strong><span>Lege Firmen für Rechnungen in der App unter Kasse an.</span></div>`) : ""}
         ${method && method.tipPromptEnabled !== false && !bzIsVoucher(method) && !bzIsInvoice(method) ? `<label class="field"><span>Trinkgeld (optional)</span><input id="pay-tip" type="number" min="0" step="0.5" inputmode="decimal" placeholder="0,00" value="${escapeHTML(draft.tip || "")}"></label>` : ""}
         <p class="bz-muted">Der Beleg wird über die TSE signiert, genau wie in der App.</p>
@@ -5750,12 +5750,12 @@ function bzOrderProducts() {
     const badge = qty[product.id] ? `<span class="bz-qty">${qty[product.id]}</span>` : "";
     const icon = `<span class="bz-picon">${bzIcon(product.station === "Bar" || /getränk|drink/i.test(product.category) ? "tray" : "menu")}</span>`;
     return grid
-      ? `<button class="bz-pcard" type="button" data-modal-action="add-cart" data-id="${product.id}" style="--pc:${color}">
+      ? `<button class="bz-pcard" type="button" data-modal-action="add-cart" data-id="${escapeHTML(product.id)}" style="--pc:${color}">
           <span class="bz-prow">${icon}${badge}</span>
           <strong>${escapeHTML(product.name)}</strong>
           <span class="bz-pprice">${formatCurrency(product.price)}</span>
         </button>`
-      : `<button class="bz-pline" type="button" data-modal-action="add-cart" data-id="${product.id}" style="--pc:${color}">
+      : `<button class="bz-pline" type="button" data-modal-action="add-cart" data-id="${escapeHTML(product.id)}" style="--pc:${color}">
           ${icon}
           <span class="bz-lcopy"><strong>${escapeHTML(product.name)}</strong><small>${escapeHTML(product.category || "")}${product.station ? ` · ${escapeHTML(product.station)}` : ""}</small></span>
           ${badge}
@@ -5791,7 +5791,7 @@ function renderOrderModal(table) {
         </div>
         ${top.length && !app.orderCategory && !app.orderSearch ? `
           <div class="bz-chips"><span class="bz-chiplabel">${bzIcon("flame")}Beliebt</span>
-            ${top.map((product) => `<button class="bz-chip" type="button" data-modal-action="add-cart" data-id="${product.id}">${escapeHTML(product.name)}${bzIcon("plus")}</button>`).join("")}
+            ${top.map((product) => `<button class="bz-chip" type="button" data-modal-action="add-cart" data-id="${escapeHTML(product.id)}">${escapeHTML(product.name)}${bzIcon("plus")}</button>`).join("")}
           </div>` : ""}
         <div class="bz-chips">
           ${categories.map((category) => {
@@ -5869,13 +5869,13 @@ function openProductOptions(product) {
     eyebrow: product.category,
     title: product.name,
     body: `
-      <form id="product-options-form" data-id="${product.id}">
+      <form id="product-options-form" data-id="${escapeHTML(product.id)}">
         ${(product.optionGroups || []).map((group) => `
-          <fieldset class="option-group" data-group-id="${group.id}" data-min="${Number(group.minSelections || 0)}" data-max="${Number(group.maxSelections || 1)}">
+          <fieldset class="option-group" data-group-id="${escapeHTML(group.id)}" data-min="${Number(group.minSelections || 0)}" data-max="${Number(group.maxSelections || 1)}">
             <legend>${escapeHTML(group.name)} ${Number(group.minSelections || 0) > 0 ? "<span>Erforderlich</span>" : "<span>Optional</span>"}</legend>
             ${(group.options || []).map((option) => `
               <label class="check">
-                <input type="${Number(group.maxSelections || 1) === 1 ? "radio" : "checkbox"}" name="group-${group.id}" value="${option.id}">
+                <input type="${Number(group.maxSelections || 1) === 1 ? "radio" : "checkbox"}" name="group-${group.id}" value="${escapeHTML(option.id)}">
                 <span>${escapeHTML(option.name)}</span>
                 <strong>${Number(option.priceDelta || 0) ? `+${formatCurrency(option.priceDelta)}` : ""}</strong>
               </label>`).join("")}
@@ -5883,7 +5883,7 @@ function openProductOptions(product) {
       </form>`,
     footer: `
       <button class="secondary" type="button" data-modal-action="order" data-id="${app.orderTableID}">Zurück</button>
-      <button class="primary" type="button" data-modal-action="add-configured-cart" data-id="${product.id}">Hinzufügen</button>`
+      <button class="primary" type="button" data-modal-action="add-configured-cart" data-id="${escapeHTML(product.id)}">Hinzufügen</button>`
   });
 }
 
@@ -6003,7 +6003,7 @@ function openReservationEditor(reservationID = null, initialTableID = null) {
   const date = reservation ? dateFromSwift(reservation.time) : new Date(`${app.reservationDate}T18:00:00`);
   const tableOptions = app.data.tables
     .filter((table) => !table.isPlaceholder)
-    .map((table) => `<option value="${table.id}" ${(reservation?.tableID || initialTableID) === table.id ? "selected" : ""}>${escapeHTML(table.number ? `${table.name} · ${table.number}` : table.name)} · ${escapeHTML(table.area)}</option>`)
+    .map((table) => `<option value="${escapeHTML(table.id)}" ${(reservation?.tableID || initialTableID) === table.id ? "selected" : ""}>${escapeHTML(table.number ? `${table.name} · ${table.number}` : table.name)} · ${escapeHTML(table.area)}</option>`)
     .join("");
   openModal({
     eyebrow: reservation ? "Bearbeiten" : "Neu",
@@ -6069,7 +6069,7 @@ function openReservationEditor(reservationID = null, initialTableID = null) {
         })();
       </script>`,
     footer: `
-      ${reservation ? `<button class="danger" type="button" data-modal-action="cancel-reservation" data-id="${reservation.id}">Stornieren</button>` : ""}
+      ${reservation ? `<button class="danger" type="button" data-modal-action="cancel-reservation" data-id="${escapeHTML(reservation.id)}">Stornieren</button>` : ""}
       <button class="secondary" type="button" data-modal-action="close">Abbrechen</button>
       <button class="primary" type="button" data-modal-action="save-reservation">Speichern</button>
     `
@@ -6150,7 +6150,7 @@ function openProductEditor(productID = null) {
         </div>
       </form>`,
     footer: `
-      ${product ? `<button class="danger" type="button" data-modal-action="delete-product" data-id="${product.id}">Löschen</button>` : ""}
+      ${product ? `<button class="danger" type="button" data-modal-action="delete-product" data-id="${escapeHTML(product.id)}">Löschen</button>` : ""}
       <button class="secondary" type="button" data-modal-action="close">Abbrechen</button>
       <button class="primary" type="button" data-modal-action="save-product">Speichern</button>`
   });
@@ -6432,7 +6432,7 @@ function openMemberEditor(memberID = null) {
         <div id="member-permission-editor">${permissionEditorHTML(member, role)}</div>
       </form>
       ${member ? onboardingChecklistHTML(member.id) : ""}`,
-    footer: `${member ? `<button class="danger" type="button" data-modal-action="delete-member" data-id="${member.id}">Mitarbeiter löschen</button>` : ""}<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="save-member">${member ? "Speichern" : "Zugang erstellen"}</button>`
+    footer: `${member ? `<button class="danger" type="button" data-modal-action="delete-member" data-id="${escapeHTML(member.id)}">Mitarbeiter löschen</button>` : ""}<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="save-member">${member ? "Speichern" : "Zugang erstellen"}</button>`
   });
   $("member-role")?.addEventListener("change", () => {
     $("member-permission-editor").innerHTML =
@@ -6461,7 +6461,7 @@ function openScheduledShiftEditor(shiftID = null, presetMemberID = null, presetD
       <form id="scheduled-shift-form" data-id="${existing?.id || ""}">
         <label class="field"><span>Mitarbeiter</span><select id="scheduled-shift-member" required>
           <option value="">Bitte auswählen</option>
-          ${app.data.team.filter((member) => member.isActive !== false).map((member) => `<option value="${member.id}" ${(existing?.memberID || presetMemberID) === member.id ? "selected" : ""}>${escapeHTML(member.name)} · ${escapeHTML(member.role)}</option>`).join("")}
+          ${app.data.team.filter((member) => member.isActive !== false).map((member) => `<option value="${escapeHTML(member.id)}" ${(existing?.memberID || presetMemberID) === member.id ? "selected" : ""}>${escapeHTML(member.name)} · ${escapeHTML(member.role)}</option>`).join("")}
         </select></label>
         <div class="field-grid">
           <label class="field"><span>Beginn</span><input id="scheduled-shift-start" type="datetime-local" step="900" value="${localDateInput(start)}T${start.toTimeString().slice(0, 5)}" required></label>
@@ -6470,7 +6470,7 @@ function openScheduledShiftEditor(shiftID = null, presetMemberID = null, presetD
         <label class="field"><span>Notiz</span><textarea id="scheduled-shift-note" rows="3">${escapeHTML(existing?.note || "")}</textarea></label>
       </form>`,
     footer: `
-      ${existing ? `<button class="danger" type="button" data-modal-action="delete-scheduled-shift" data-id="${existing.id}">Löschen</button>` : ""}
+      ${existing ? `<button class="danger" type="button" data-modal-action="delete-scheduled-shift" data-id="${escapeHTML(existing.id)}">Löschen</button>` : ""}
       <button class="secondary" type="button" data-modal-action="close">Abbrechen</button>
       <button class="primary" type="button" data-modal-action="save-scheduled-shift">Speichern</button>`
   });
@@ -6633,7 +6633,7 @@ function openDeviceEditor(deviceID = null) {
         <label class="field" id="device-station-field"><span>Digitale Station</span>
           <select id="device-station">
             <option value="">Bitte auswählen</option>
-            ${digitalStations.map((station) => `<option value="${station.id}" ${device?.stationID === station.id ? "selected" : ""}>${escapeHTML(station.name)}</option>`).join("")}
+            ${digitalStations.map((station) => `<option value="${escapeHTML(station.id)}" ${device?.stationID === station.id ? "selected" : ""}>${escapeHTML(station.name)}</option>`).join("")}
           </select>
         </label>
         <label class="field"><span>${device ? "Neues Passwort (optional)" : "Gerätepasswort"}</span><input id="device-password" type="password" minlength="6" autocomplete="new-password" ${device ? "" : "required"}></label>
@@ -6643,7 +6643,7 @@ function openDeviceEditor(deviceID = null) {
         </div>
       </form>`,
     footer: `
-      ${device ? `<button class="danger" type="button" data-modal-action="delete-device" data-id="${device.id}">Gerät löschen</button>` : ""}
+      ${device ? `<button class="danger" type="button" data-modal-action="delete-device" data-id="${escapeHTML(device.id)}">Gerät löschen</button>` : ""}
       <button class="secondary" type="button" data-modal-action="close">Abbrechen</button>
       <button class="primary" type="button" data-modal-action="save-device">Speichern</button>`
   });
@@ -6974,14 +6974,14 @@ function openPrinterEditor(printerID = null) {
         <label class="field"><span>Bondruckprofil</span>
           <select id="printer-station">
             <option value="">Noch keiner Station zugeordnet</option>
-            ${printStations.map((station) => `<option value="${station.id}" ${printer?.assignedStationID === station.id ? "selected" : ""}>${escapeHTML(station.name)}</option>`).join("")}
+            ${printStations.map((station) => `<option value="${escapeHTML(station.id)}" ${printer?.assignedStationID === station.id ? "selected" : ""}>${escapeHTML(station.name)}</option>`).join("")}
           </select>
         </label>
         <label class="check"><input id="printer-active" type="checkbox" ${printer?.isActive !== false ? "checked" : ""}><span>Drucker ist aktiv</span></label>
         ${printer && printer.transport !== "Netzwerk" ? `<p class="field-hint">Dieser Drucker wurde über ${escapeHTML(printer.transport === "Bluetooth" ? "Bluetooth" : "den internen Testdienst")} in der App eingerichtet - die Verbindung selbst lässt sich nur dort ändern.</p>` : ""}
       </form>`,
     footer: `
-      ${printer ? `<button class="danger" type="button" data-modal-action="delete-printer" data-id="${printer.id}">Löschen</button>` : ""}
+      ${printer ? `<button class="danger" type="button" data-modal-action="delete-printer" data-id="${escapeHTML(printer.id)}">Löschen</button>` : ""}
       <button class="secondary" type="button" data-modal-action="close">Abbrechen</button>
       <button class="primary" type="button" data-modal-action="save-printer">Speichern</button>`
   });
