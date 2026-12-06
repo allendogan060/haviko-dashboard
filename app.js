@@ -388,6 +388,15 @@ function roleRouteList() {
 }
 
 const CORE_NAV_ROUTES = ["overview", "tables", "orders", "counter", "reservations"];
+// Seitenleiste am Computer: alle erlaubten Bereiche, in Gruppen sortiert.
+const BZ_NAV_GROUPS = [
+  ["Betrieb", ["overview", "tables", "orders", "counter", "reservations", "availability", "stations"]],
+  ["Angebot", ["products", "vouchers", "extensions"]],
+  ["Gäste", ["guests", "reviews"]],
+  ["Team", ["team", "shifts", "chat"]],
+  ["Auswertung", ["analytics", "reports", "payments"]],
+  ["Konto", ["inbox", "settings"]]
+];
 
 function authHeaders(includeJSON = true) {
   const headers = {
@@ -1093,6 +1102,7 @@ function routeCount(route) {
     ).length;
   }
   if (route.id === "reviews") return app.reviews.length || app.data.guestReviews.length;
+  if (route.id === "shifts" && canManage()) return (app.data.shiftRequests || []).filter((request) => request.status === "Offen").length;
   return 0;
 }
 
@@ -1122,7 +1132,11 @@ function buildNavigation() {
   const core = CORE_NAV_ROUTES.map((id) => allowed.find((route) => route.id === id)).filter(Boolean);
   const tucked = allowed.filter((route) => !core.some((item) => item.id === route.id));
   const desktopItems = tucked.length ? [...core, { id: "more-desktop", title: "Mehr", roles: [] }] : core;
-  $("desktop-navigation").innerHTML = desktopItems.map((route) => navButton(route)).join("");
+  void desktopItems;
+  $("desktop-navigation").innerHTML = BZ_NAV_GROUPS.map(([title, ids]) => {
+    const items = ids.map((id) => allowed.find((route) => route.id === id)).filter(Boolean);
+    return items.length ? `<p class="bz-nav-group">${escapeHTML(title)}</p>${items.map((route) => navButton(route)).join("")}` : "";
+  }).join("") + allowed.filter((route) => !BZ_NAV_GROUPS.some(([, ids]) => ids.includes(route.id))).map((route) => navButton(route)).join("");
   const preferred = ["overview", "tables", "orders", "reservations", "shifts"];
   const mobileRoutes = preferred
     .map((id) => allowed.find((route) => route.id === id))
@@ -1317,7 +1331,184 @@ function renderWeeklyTrendSection() {
     </section>`;
 }
 
+// ---------- Startseite: Cockpit (Zeitraum, Kennzahlen, Live-Betrieb, Suche) ----------
+const BZ_OVERVIEW_PERIODS = [["today", "Heute"], ["7", "7 Tage"], ["30", "30 Tage"], ["year", "Jahr"]];
+
+function bzOverviewKey(name) {
+  return `haviko.web.overview.${app.workspace?.restaurantId || app.workspace?.restaurant_id || "local"}.${name}`;
+}
+
+function bzOverviewPeriod() {
+  const stored = localStorage.getItem(bzOverviewKey("period"));
+  return BZ_OVERVIEW_PERIODS.some(([id]) => id === stored) ? stored : "today";
+}
+
+function bzOverviewRanges(period, now = new Date()) {
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  const day = (yy, mm, dd) => new Date(yy, mm, dd);
+  const tomorrow = day(y, m, d + 1);
+  // Vergleich immer bis zur gleichen Uhrzeit, damit ein halber Tag nicht gegen einen ganzen Tag steht.
+  const sameTime = (days) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, now.getHours(), now.getMinutes(), now.getSeconds());
+  switch (period) {
+    case "7": return { range: [day(y, m, d - 6), tomorrow], compare: [day(y, m, d - 13), sameTime(7)], compareLabel: "Vorwoche" };
+    case "30": return { range: [day(y, m, d - 29), tomorrow], compare: [day(y, m, d - 59), sameTime(30)], compareLabel: "Vorherige 30 Tage" };
+    case "year": return { range: [day(y, 0, 1), tomorrow], compare: [day(y - 1, 0, 1), new Date(y - 1, m, d, now.getHours(), now.getMinutes(), now.getSeconds())], compareLabel: "Vorjahr bis heute" };
+    default: return {
+      range: [day(y, m, d), tomorrow],
+      compare: [day(y, m, d - 7), sameTime(7)],
+      compareLabel: `${formatDate(day(y, m, d - 7), { weekday: "long" })} letzte Woche`
+    };
+  }
+}
+
+function bzPaymentsIn(range) {
+  return (app.data.paymentRecords || []).filter((payment) => statInRange(dateFromSwift(payment.createdAt), range));
+}
+
+function bzSumIn(from, to) {
+  return bzPaymentsIn([from, to]).reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+}
+
+// Verlauf fuer die Kurve: heute kumuliert pro Stunde, sonst pro Tag oder Monat.
+function bzOverviewSeries(period, ranges) {
+  const now = new Date();
+  if (period === "today") {
+    const [from] = ranges.range;
+    const [compareFrom] = ranges.compare;
+    const hours = [...bzPaymentsIn(ranges.range), ...bzPaymentsIn(ranges.compare)]
+      .map((payment) => dateFromSwift(payment.createdAt).getHours());
+    const startHour = Math.max(0, Math.min(10, ...hours));
+    const endHour = Math.min(24, Math.max(23, ...hours.map((hour) => hour + 1)));
+    const slots = endHour - startHour;
+    const at = (base, hour) => { const date = new Date(base); date.setHours(hour, 0, 0, 0); return date; };
+    const prev = [];
+    const cur = [];
+    for (let i = 0; i <= slots; i += 1) {
+      prev.push([i, bzSumIn(compareFrom, at(compareFrom, startHour + i))]);
+      const slotTime = at(from, startHour + i);
+      if (slotTime <= now) cur.push([i, bzSumIn(from, slotTime)]);
+    }
+    const nowIndex = (now.getHours() + now.getMinutes() / 60) - startHour;
+    if (nowIndex > 0 && nowIndex < slots) cur.push([nowIndex, bzSumIn(from, now)]);
+    if (!cur.length) cur.push([0, 0]);
+    const labels = [];
+    for (let i = 0; i <= slots; i += Math.max(1, Math.round(slots / 6))) labels.push([i, `${startHour + i} Uhr`]);
+    return { slots, cur, prev, labels };
+  }
+  if (period === "year") {
+    const year = ranges.range[0].getFullYear();
+    const months = now.getMonth() + 1;
+    const cur = [];
+    const prev = [];
+    for (let i = 0; i < months; i += 1) {
+      cur.push([i, bzSumIn(new Date(year, i, 1), new Date(Math.min(new Date(year, i + 1, 1), ranges.range[1])))]);
+      prev.push([i, bzSumIn(new Date(year - 1, i, 1), new Date(Math.min(new Date(year - 1, i + 1, 1), ranges.compare[1])))]);
+    }
+    const labels = cur.map(([i]) => [i, new Date(year, i, 1).toLocaleDateString("de-DE", { month: "short" })]);
+    return { slots: Math.max(1, months - 1), cur, prev, labels };
+  }
+  const days = Math.round((ranges.range[1] - ranges.range[0]) / 86400000);
+  const cur = [];
+  const prev = [];
+  for (let i = 0; i < days; i += 1) {
+    const a = new Date(ranges.range[0].getFullYear(), ranges.range[0].getMonth(), ranges.range[0].getDate() + i);
+    const b = new Date(ranges.compare[0].getFullYear(), ranges.compare[0].getMonth(), ranges.compare[0].getDate() + i);
+    cur.push([i, bzSumIn(a, new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1))]);
+    prev.push([i, bzSumIn(b, new Date(b.getFullYear(), b.getMonth(), b.getDate() + 1))]);
+  }
+  const step = days > 10 ? Math.ceil(days / 6) : 1;
+  const labels = [];
+  for (let i = 0; i < days; i += step) {
+    const date = new Date(ranges.range[0].getFullYear(), ranges.range[0].getMonth(), ranges.range[0].getDate() + i);
+    labels.push([i, date.toLocaleDateString("de-DE", days > 10 ? { day: "numeric", month: "short" } : { weekday: "short" })]);
+  }
+  return { slots: Math.max(1, days - 1), cur, prev, labels };
+}
+
+function bzSmoothPath(points) {
+  if (!points.length) return "";
+  let path = `M${points[0][0].toFixed(1)},${points[0][1].toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const p0 = points[i - 1] || points[i];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[i + 2] || p2;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    path += ` C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return path;
+}
+
+function bzOverviewChart(series, compareLabel, periodLabel) {
+  const w = 800, h = 170, pad = 8;
+  const max = Math.max(1, ...series.cur.map((p) => p[1]), ...series.prev.map((p) => p[1]));
+  // Drei Hilfslinien mit runden Werten (z. B. 500 / 1.000 / 1.500 €).
+  const raw = max / 3;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((f) => f * magnitude).find((v) => v >= raw) || raw;
+  const nice = step * 3;
+  const x = (i) => pad + (i / series.slots) * (w - pad * 2);
+  const y = (v) => h - pad - (v / nice) * (h - pad * 2);
+  const cur = series.cur.map(([i, v]) => [x(i), y(v)]);
+  const prev = series.prev.map(([i, v]) => [x(i), y(v)]);
+  const line = bzSmoothPath(cur);
+  const last = cur[cur.length - 1];
+  const area = cur.length > 1 ? `${line} L${last[0].toFixed(1)},${h - pad} L${cur[0][0].toFixed(1)},${h - pad} Z` : "";
+  const grid = [1, 2, 3].map((n) => `<line x1="0" x2="${w}" y1="${y((nice / 3) * n)}" y2="${y((nice / 3) * n)}" />`).join("");
+  const ylabels = [1, 2, 3].map((n) => `<span style="top:${(y((nice / 3) * n) / h) * 100}%">${escapeHTML(formatCurrency((nice / 3) * n).replace(/,00\s?€/, " €"))}</span>`).join("");
+  const axis = series.labels.map(([i, text]) => `<span style="left:${(x(i) / w) * 100}%">${escapeHTML(text)}</span>`).join("");
+  return `<div class="bz-chart">
+    <div class="bz-plot"><div class="bz-ylabels">${ylabels}</div>
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Umsatzverlauf ${escapeHTML(periodLabel)}">
+      <defs><linearGradient id="bzfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3ddc97" stop-opacity=".35"/><stop offset="1" stop-color="#3ddc97" stop-opacity="0"/></linearGradient></defs>
+      <g class="grid">${grid}</g>
+      ${prev.length > 1 ? `<path class="prev" d="${bzSmoothPath(prev)}"/>` : ""}
+      ${area ? `<path class="area" d="${area}" fill="url(#bzfill)"/>` : ""}
+      <path class="line" d="${line}"/>
+    </svg>${last ? `<i class="bz-dot" style="left:${(last[0] / w) * 100}%;top:${(last[1] / h) * 100}%"></i>` : ""}</div>
+    <div class="bz-axis2">${axis}</div>
+    <div class="bz-legend"><span><i></i>${escapeHTML(periodLabel)}</span><span><i class="p"></i>${escapeHTML(compareLabel)}</span></div>
+  </div>`;
+}
+
+function bzInitials(text) {
+  return String(text || "").split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join("") || "H";
+}
+
+function bzTimeLabel(value) {
+  return formatDate(value, { hour: "2-digit", minute: "2-digit" });
+}
+
+function bzStars(rating) {
+  const value = Math.round(Number(rating || 0));
+  return `<span class="bz-stars" aria-label="${value} von 5 Sternen">${[1, 2, 3, 4, 5].map((n) => `<span class="${n <= value ? "on" : ""}">${bzIcon("star")}</span>`).join("")}</span>`;
+}
+
+function bzTopProducts(range) {
+  const totals = {};
+  (app.data.fiscalReceipts || [])
+    .filter((receipt) => (!receipt.kind || receipt.kind === "sale") && statInRange(dateFromSwift(receipt.createdAt), range))
+    .forEach((receipt) => (receipt.items || []).forEach((item) => {
+      const name = String(item.name || "").trim();
+      if (!name || /^(Teil)?zahlung\b/i.test(name)) return;
+      if (item.itemKind && item.itemKind !== "product") return;
+      totals[name] = (totals[name] || 0) + Number(item.quantity || 1);
+    }));
+  return Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, 5);
+}
+
+function bzShareRows(entries, total, colors, money = true) {
+  if (!entries.length || !total) return "";
+  return `<div class="bz-stack">${entries.map(([, value], i) => `<i style="flex:${Math.max(1, Math.round((value / total) * 1000))};background:${colors[i % colors.length]}"></i>`).join("")}</div>
+    ${entries.map(([name, value], i) => `<div class="bz-lrow"><i style="background:${colors[i % colors.length]}"></i><span>${escapeHTML(name)}</span><small>${Math.round((value / total) * 100)}%</small><b>${money ? escapeHTML(formatCurrency(value)) : value}</b></div>`).join("")}`;
+}
+
 function renderOverview() {
+  const period = bzOverviewPeriod();
+  const periodLabel = BZ_OVERVIEW_PERIODS.find(([id]) => id === period)?.[1] || "Heute";
+  const ranges = bzOverviewRanges(period);
+  const now = new Date();
   const todayReservations = app.data.reservations.filter(
     (reservation) => sameDay(reservation.time) && !["Storniert", "Nicht erschienen"].includes(reservation.status)
   );
@@ -1325,23 +1516,35 @@ function renderOverview() {
   const openTickets = app.data.tickets.filter((ticket) => ["Neu", "In Zubereitung", "Fertig"].includes(ticket.status));
   const readyTickets = openTickets.filter((ticket) => ticket.status === "Fertig");
   const pendingReservations = todayReservations.filter((reservation) => reservation.status === "Zu bestätigen");
-  const trend = weeklyRevenueTrend();
-  const today = trend.days[6]?.total || 0;
-  const yesterday = trend.days[5]?.total || 0;
-  const guestsToday = todayReservations.reduce((sum, item) => sum + Number(item.guests || 0), 0);
-  const seatsTotal = app.data.tables.reduce((sum, table) => sum + Number(table.seats || 0), 0);
+  const openSwaps = (app.data.shiftRequests || []).filter((request) => request.status === "Offen");
+  const seatsTotal = app.data.tables.reduce((sum, table) => sum + Number(table.seats || table.capacity || 0), 0);
   const utilization = app.data.tables.length ? Math.round((activeTables.length / app.data.tables.length) * 100) : 0;
   const cashDay = activeCashDay();
-  const ratings = app.data.guestReviews.map((review) => Number(review.rating || 0)).filter(Boolean);
+  const reviews = (app.reviews.length ? app.reviews : app.data.guestReviews) || [];
+  const ratings = reviews.map((review) => Number(review.rating || 0)).filter(Boolean);
   const rating = ratings.length ? (ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1).replace(".", ",") : null;
   const nextReservation = [...todayReservations]
-    .filter((reservation) => dateFromSwift(reservation.time) >= new Date())
+    .filter((reservation) => dateFromSwift(reservation.time) >= now)
     .sort((a, b) => dateFromSwift(a.time) - dateFromSwift(b.time))[0];
   const name = app.data.restaurantName || app.workspace?.restaurantName || "Haviko";
-  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join("");
-  const change = (now, before) => {
-    if (!before && !now) return `<em class="flat">${bzIcon("arrowUp")}0%</em>`;
-    const pct = before ? Math.round(((now - before) / before) * 100) : 100;
+  const manager = canManage();
+
+  // Kennzahlen im Zeitraum
+  const payments = bzPaymentsIn(ranges.range);
+  const revenue = statValue("revenue", ranges.range);
+  const revenuePrev = statValue("revenue", ranges.compare);
+  const average = statValue("average", ranges.range);
+  const averagePrev = statValue("average", ranges.compare);
+  const tips = statValue("tips", ranges.range);
+  const tipCount = payments.filter((payment) => Number(payment.tipAmount || 0) > 0).length;
+  const reservationCount = period === "today" ? todayReservations.length : statValue("reservations", ranges.range);
+  const guests = period === "today"
+    ? todayReservations.reduce((sum, item) => sum + Number(item.guests || 0), 0)
+    : statValue("guests", ranges.range);
+
+  const change = (current, before) => {
+    if (!before && !current) return `<em class="flat">${bzIcon("arrowUp")}0%</em>`;
+    const pct = before ? Math.round(((current - before) / before) * 100) : 100;
     return `<em class="${pct >= 0 ? "up" : "down"}">${bzIcon(pct >= 0 ? "arrowUp" : "arrowDown")}${Math.abs(pct)}%</em>`;
   };
   const kpi = (route, label, value, delta, first = false) => {
@@ -1350,13 +1553,177 @@ function renderOverview() {
       <span>${escapeHTML(label)}</span><strong>${value}</strong>${delta || ""}</${allowed ? "button" : "div"}>`;
   };
 
-  const important = [];
-  if (canManage() && !cashDay) important.push({ route: "reports", icon: "lock", tone: "orange", title: "Kassentag öffnen", text: "Vor dem ersten Verkauf" });
-  if (canManage() && cashDay && new Date().getHours() >= 22) important.push({ route: "reports", icon: "lock", tone: "orange", title: "Kassenabschluss fällig", text: "Tagesabschluss erstellen" });
-  if (canManage() && app.data.fiscalizationState !== "ready") important.push({ route: "settings", icon: "shield", tone: "red", title: "Fiskalisierung prüfen", text: "TSE und Steuerdaten vervollständigen" });
-  if (readyTickets.length) important.push({ route: "orders", icon: "bell", tone: "green", title: `${readyTickets.length} ${readyTickets.length === 1 ? "Bon ist" : "Bons sind"} abholbereit`, text: "Jetzt servieren oder ausgeben" });
-  if (pendingReservations.length) important.push({ route: "reservations", icon: "calendar", tone: "blue", title: `${pendingReservations.length} Reservierung${pendingReservations.length === 1 ? "" : "en"} bestätigen`, text: "Gäste warten auf Antwort" });
+  // Seitenkarte im Kopf: Tagesziel oder Durchschnitt, dazu Zahlungsarten
+  const goal = Number(localStorage.getItem(bzOverviewKey("goal")) || 0);
+  const methodTotals = {};
+  payments.forEach((payment) => {
+    const key = payment.methodName || "Sonstige";
+    methodTotals[key] = (methodTotals[key] || 0) + Number(payment.amount || 0);
+  });
+  const methods = Object.entries(methodTotals).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const days = Math.max(1, Math.ceil((Math.min(ranges.range[1], now) - ranges.range[0]) / 86400000));
+  let goalBlock;
+  if (period === "today") {
+    goalBlock = goal > 0
+      ? `<h5>Tagesziel <button class="bz-linkbtn" type="button" data-bz-action="goal">Ändern</button></h5>
+         <b>${escapeHTML(formatCurrency(revenue))} <small>von ${escapeHTML(formatCurrency(goal))}</small></b>
+         <div class="bz-bar"><i style="width:${Math.min(100, Math.round((revenue / goal) * 100))}%"></i></div>
+         <div class="bz-row"><span>${Math.round((revenue / goal) * 100)}% erreicht</span><span>${revenue >= goal ? "Ziel erreicht" : `noch ${escapeHTML(formatCurrency(goal - revenue))}`}</span></div>`
+      : `<h5>Tagesziel</h5><p class="bz-goal-empty">Lege ein Umsatzziel für den Tag fest und sieh den Fortschritt live.</p>
+         <button class="bz-glass small" type="button" data-bz-action="goal">${bzIcon("plus")}Ziel festlegen</button>`;
+  } else {
+    const series = bzOverviewSeries(period, ranges);
+    const best = [...series.cur].sort((a, b) => b[1] - a[1])[0];
+    const bestLabel = best && best[1] > 0
+      ? (period === "year"
+        ? new Date(ranges.range[0].getFullYear(), best[0], 1).toLocaleDateString("de-DE", { month: "long" })
+        : new Date(ranges.range[0].getFullYear(), ranges.range[0].getMonth(), ranges.range[0].getDate() + best[0]).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "short" }))
+      : null;
+    goalBlock = `<h5>Ø pro Tag</h5><b>${escapeHTML(formatCurrency(revenue / days))}</b>
+      ${bestLabel ? `<div class="bz-row"><span>${period === "year" ? "Bester Monat" : "Bester Tag"}</span><span>${escapeHTML(bestLabel)} · ${escapeHTML(formatCurrency(best[1]))}</span></div>` : ""}`;
+  }
+  const methodTotal = methods.reduce((sum, [, value]) => sum + value, 0);
+  const sideCard = `<div class="bz-side">
+    ${goalBlock}
+    <h5 class="gap">Zahlungsarten</h5>
+    ${methods.length ? methods.map(([method, value]) => `<div class="bz-row"><span>${escapeHTML(method)}</span><b>${Math.round((value / (methodTotal || 1)) * 100)}%</b></div><div class="bz-bar thin"><i style="width:${Math.round((value / (methodTotal || 1)) * 100)}%"></i></div>`).join("") : `<div class="bz-row"><span>Noch keine Zahlungen im Zeitraum</span></div>`}
+  </div>`;
 
+  // Jetzt wichtig
+  const important = [];
+  if (manager && !cashDay) important.push({ route: "reports", icon: "lock", tone: "orange", title: "Kassentag öffnen", text: "Vor dem ersten Verkauf" });
+  if (manager && cashDay && now.getHours() >= 22) important.push({ route: "reports", icon: "lock", tone: "orange", title: "Kassenabschluss fällig", text: "Tagesabschluss erstellen" });
+  if (manager && app.data.fiscalizationState !== "ready") important.push({ route: "settings", icon: "shield", tone: "red", title: "Fiskalisierung prüfen", text: "TSE und Steuerdaten vervollständigen" });
+  if (readyTickets.length) important.push({ route: "orders", icon: "bell", tone: "green", title: `${readyTickets.length} ${readyTickets.length === 1 ? "Bon ist" : "Bons sind"} abholbereit`, text: readyTickets.slice(0, 2).map((ticket) => ticket.table).filter(Boolean).join(" und ") || "Jetzt servieren oder ausgeben" });
+  if (pendingReservations.length) important.push({ route: "reservations", icon: "calendar", tone: "blue", title: `${pendingReservations.length} Reservierung${pendingReservations.length === 1 ? "" : "en"} bestätigen`, text: "Gäste warten auf Antwort" });
+  if (manager && openSwaps.length) important.push({ route: "shifts", icon: "swap", tone: "purple", title: `${openSwaps.length} Schichtanfrage${openSwaps.length === 1 ? "" : "n"} offen`, text: openSwaps[0]?.requesterName ? `${openSwaps[0].requesterName} sucht eine Vertretung` : "Im Dienstplan beantworten" });
+  const importantCard = `<div class="bz-card bz-c4 bz-important">
+    <h3>Jetzt wichtig</h3>
+    ${important.length ? important.map((item) => `<button class="bz-imp" type="button" data-route="${item.route}">
+      <span class="ic ${item.tone}">${bzIcon(item.icon)}</span><span class="tx"><b>${escapeHTML(item.title)}</b><small>${escapeHTML(item.text)}</small></span>${bzIcon("chev", "chev")}</button>`).join("")
+      : `<div class="bz-empty-row">${bzIcon("check")}<span><b>Alles erledigt</b><small>Neue Aufgaben erscheinen hier automatisch.</small></span></div>`}
+  </div>`;
+
+  // Kueche und Theke live
+  const ageLabel = (ticket) => {
+    const created = dateFromSwift(ticket.createdAt);
+    if (!created) return "";
+    const minutes = Math.max(0, Math.round((now - created) / 60000));
+    return minutes < 1 ? "gerade eben" : `${minutes} Min.`;
+  };
+  const itemCount = (ticket) => (ticket.lineItems || ticket.items || []).reduce((sum, item) => sum + Number(item.quantity || 1), 0);
+  const column = (title, status, cls = "") => {
+    const list = openTickets.filter((ticket) => ticket.status === status)
+      .sort((a, b) => (dateFromSwift(a.createdAt) || 0) - (dateFromSwift(b.createdAt) || 0));
+    return `<div class="bz-pcol"><h6>${title}<b>${list.length}</b></h6>
+      ${list.slice(0, 3).map((ticket) => `<div class="bz-tk ${cls}"><b>${escapeHTML(ticket.table || (ticket.orderNumber ? `#${ticket.orderNumber}` : "Bon"))}</b><small>${itemCount(ticket)} Artikel${ageLabel(ticket) ? ` · ${ageLabel(ticket)}` : ""}</small></div>`).join("")}
+      ${list.length > 3 ? `<small class="bz-more">+ ${list.length - 3} weitere</small>` : ""}</div>`;
+  };
+  const tableLabel = (table) => String(table.number || table.name || "").replace(/^Tisch\s*/i, "").slice(0, 4) || "–";
+  const tables = [...app.data.tables].sort((a, b) => String(a.number || a.name).localeCompare(String(b.number || b.name), "de", { numeric: true }));
+  const liveCard = routeAllowed("orders") ? `<div class="bz-card bz-c8">
+    <h3>Küche und Theke <span class="bz-live"><i></i>LIVE</span><button class="bz-more-link" type="button" data-route="orders">Bestellungen${bzIcon("chev")}</button></h3>
+    <div class="bz-pipe">${column("Neu", "Neu")}${column("In Arbeit", "In Zubereitung")}${column("Fertig", "Fertig", "ready")}</div>
+    ${tables.length ? `<div class="bz-tables">${tables.slice(0, 32).map((table) => `<button type="button" class="${{ besetzt: "b", reserviert: "r", reinigen: "p" }[table.status] || ""}" data-table-id="${escapeHTML(table.id)}" title="${escapeHTML(table.name || "")}: ${escapeHTML(table.status || "frei")}">${escapeHTML(tableLabel(table))}</button>`).join("")}</div>
+    <div class="bz-tlegend"><span><i class="b"></i>besetzt</span><span><i class="r"></i>reserviert</span><span><i class="p"></i>reinigen</span><span><i></i>frei</span></div>` : ""}
+  </div>` : "";
+
+  // Reservierungen heute als Zeitleiste
+  const byHour = {};
+  [...todayReservations].sort((a, b) => dateFromSwift(a.time) - dateFromSwift(b.time)).forEach((reservation) => {
+    const hour = dateFromSwift(reservation.time).getHours();
+    (byHour[hour] = byHour[hour] || []).push(reservation);
+  });
+  const hourKeys = Object.keys(byHour).map(Number).sort((a, b) => a - b);
+  let nowLineDone = false;
+  const timeline = hourKeys.map((hour) => {
+    let lineHTML = "";
+    if (!nowLineDone && hour > now.getHours()) { nowLineDone = true; lineHTML = `<div class="bz-nowline"><span>${bzTimeLabel(now)}</span></div>`; }
+    return `${lineHTML}<div class="bz-tlrow"><span>${String(hour).padStart(2, "0")}:00</span><div>${byHour[hour].map((reservation) => {
+      const tone = reservation.status === "Zu bestätigen" ? "pend" : reservation.status === "Platziert" ? "ok" : reservation.status === "Abgeschlossen" ? "done" : "";
+      return `<button type="button" class="bz-rv ${tone}" data-reservation-id="${escapeHTML(reservation.id)}">${escapeHTML(reservation.name || "Gast")} · ${Number(reservation.guests || 0)}${tone === "pend" ? " · offen" : ""}</button>`;
+    }).join("")}</div></div>`;
+  }).join("");
+  const reservationsCard = routeAllowed("reservations") ? `<div class="bz-card bz-c4">
+    <h3>Reservierungen heute<button class="bz-more-link" type="button" data-route="reservations">Alle${bzIcon("chev")}</button></h3>
+    ${timeline ? `<div class="bz-tl">${timeline}</div>` : `<div class="bz-empty-row">${bzIcon("calendar")}<span><b>Heute keine Reservierungen</b><small>Neue Anfragen erscheinen hier sofort.</small></span></div>`}
+  </div>` : "";
+
+  // Umsatz nach Herkunft und Herkunft der Reservierungen
+  const sourceTotals = {};
+  payments.forEach((payment) => {
+    const key = payment.source === "Tisch" ? "Am Tisch" : payment.source === "Theke" ? "Theke" : (payment.source || "Sonstige");
+    sourceTotals[key] = (sourceTotals[key] || 0) + Number(payment.amount || 0);
+  });
+  const sourceEntries = Object.entries(sourceTotals).sort((a, b) => b[1] - a[1]);
+  const reservationSources = {};
+  app.data.reservations
+    .filter((reservation) => statInRange(dateFromSwift(reservation.time), ranges.range) && !["Storniert"].includes(reservation.status))
+    .forEach((reservation) => {
+      const key = reservation.source || "Mitarbeiter";
+      reservationSources[key] = (reservationSources[key] || 0) + 1;
+    });
+  const reservationSourceEntries = Object.entries(reservationSources).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const reservationSourceTotal = reservationSourceEntries.reduce((sum, [, value]) => sum + value, 0);
+  const palette = ["#09735c", "#3ddc97", "#2878c7", "#ef7b45", "#7a55b3"];
+  const sourcesCard = manager ? `<div class="bz-card bz-c4">
+    <h3>Herkunft · ${escapeHTML(periodLabel)}</h3>
+    <h6 class="bz-mini">Umsatz</h6>
+    ${sourceEntries.length ? bzShareRows(sourceEntries, revenue || 1, palette) : `<p class="bz-muted">Noch kein Umsatz im Zeitraum.</p>`}
+    <h6 class="bz-mini">Reservierungen</h6>
+    ${reservationSourceEntries.length ? bzShareRows(reservationSourceEntries, reservationSourceTotal, ["#2878c7", "#09735c", "#ef7b45", "#7a55b3"], false) : `<p class="bz-muted">Keine Reservierungen im Zeitraum.</p>`}
+  </div>` : "";
+
+  // Top-Produkte
+  const top = bzTopProducts(ranges.range);
+  const topMax = top[0]?.[1] || 1;
+  const productsCard = manager ? `<div class="bz-card bz-c4">
+    <h3>Top-Produkte · ${escapeHTML(periodLabel)}${routeAllowed("products") ? `<button class="bz-more-link" type="button" data-route="products">Produkte${bzIcon("chev")}</button>` : ""}</h3>
+    ${top.length ? top.map(([productName, count], i) => `<div class="bz-prod"><span class="n">${i + 1}</span><span class="nm">${escapeHTML(productName)}<span class="bz-bar soft"><i style="width:${Math.round((count / topMax) * 100)}%"></i></span></span><b>${count}×</b></div>`).join("")
+      : `<div class="bz-empty-row">${bzIcon("box")}<span><b>Noch keine Verkäufe</b><small>Bestseller erscheinen nach dem ersten Kassieren.</small></span></div>`}
+  </div>` : "";
+
+  // Team heute (laut Dienstplan)
+  const todayShifts = (app.data.scheduledShifts || [])
+    .filter((shift) => sameDay(shift.start))
+    .sort((a, b) => dateFromSwift(a.start) - dateFromSwift(b.start));
+  const shiftState = (shift) => {
+    const start = dateFromSwift(shift.start);
+    const end = dateFromSwift(shift.end);
+    if (shift.memberID && shift.memberID === app.data.currentMemberID && app.data.activeShiftStart != null) return ["eingestempelt", "on"];
+    if (start <= now && end > now) return ["laut Plan jetzt", "on"];
+    if (start > now) return [`ab ${bzTimeLabel(start)}`, ""];
+    return ["fertig", "done"];
+  };
+  const teamCard = routeAllowed("shifts") ? `<div class="bz-card bz-c4">
+    <h3>Team heute<button class="bz-more-link" type="button" data-route="shifts">Dienstplan${bzIcon("chev")}</button></h3>
+    ${todayShifts.length ? todayShifts.slice(0, 6).map((shift) => {
+      const [label, tone] = shiftState(shift);
+      return `<div class="bz-staff"><span class="av">${escapeHTML(bzInitials(shift.memberName))}</span><span class="tx"><b>${escapeHTML(shift.memberName || "Mitarbeiter")}</b><small>${bzTimeLabel(shift.start)} - ${bzTimeLabel(shift.end)} Uhr</small></span><span class="st ${tone}">${escapeHTML(label)}</span></div>`;
+    }).join("") + (todayShifts.length > 6 ? `<small class="bz-more">+ ${todayShifts.length - 6} weitere</small>` : "")
+      : `<div class="bz-empty-row">${bzIcon("team")}<span><b>Heute keine Schichten geplant</b><small>Plane die Woche im Dienstplan.</small></span></div>`}
+    ${manager && openSwaps.length ? `<button class="bz-note" type="button" data-route="shifts">${bzIcon("swap")}${openSwaps.length} offene Schichtanfrage${openSwaps.length === 1 ? "" : "n"}</button>` : ""}
+  </div>` : "";
+
+  // Bewertungen
+  const latestReviews = [...reviews]
+    .sort((a, b) => (dateFromSwift(b.createdAt || b.created) || 0) - (dateFromSwift(a.createdAt || a.created) || 0))
+    .slice(0, 2);
+  const reviewsCard = routeAllowed("reviews") ? `<div class="bz-card bz-c8">
+    <h3>Neue Bewertungen${rating ? `<span class="bz-rating-pill">${bzIcon("star")}${rating} · ${ratings.length}</span>` : ""}<button class="bz-more-link" type="button" data-route="reviews">Alle${bzIcon("chev")}</button></h3>
+    ${latestReviews.length ? `<div class="bz-reviews">${latestReviews.map((review) => `<div class="bz-review">${bzStars(review.rating)}
+      <p>${review.comment ? `„${escapeHTML(String(review.comment).slice(0, 180))}${String(review.comment).length > 180 ? " …" : ""}“` : "<em>Ohne Kommentar</em>"}</p>
+      <div class="act"><b>${escapeHTML(review.guestName || review.guest || "Gast")}</b><span>${escapeHTML(formatDate(review.createdAt || review.created, { dateStyle: "medium" }))}</span><button class="bz-pillbtn small" type="button" data-route="reviews">Antworten</button></div></div>`).join("")}</div>`
+      : `<div class="bz-empty-row">${bzIcon("star")}<span><b>Noch keine Bewertungen</b><small>Gäste können nach ihrem Besuch bewerten.</small></span></div>`}
+  </div>` : "";
+
+  // Website (Daten kommen asynchron)
+  const websiteCard = routeAllowed("analytics") ? `<div class="bz-card bz-c12" id="bz-website-card">
+    <h3>Website und Online<button class="bz-more-link" type="button" data-route="analytics">Statistiken${bzIcon("chev")}</button></h3>
+    <div id="bz-website-body"><p class="bz-muted">Website-Daten werden geladen …</p></div>
+  </div>` : "";
+
+  // Aktivitaeten (eigene Schicht, naechste Reservierung, offene Bons)
   const shiftStart = app.data.activeShiftStart;
   const activities = [];
   if (shiftStart != null) {
@@ -1370,47 +1737,52 @@ function renderOverview() {
     activities.push(`<button class="bz-act" type="button" data-route="reservations">
       <span class="ic">${bzIcon("calendar")}</span><span class="tx"><b>${escapeHTML(nextReservation.name)} · ${nextReservation.guests} Pers.</b><small>Nächste Reservierung um ${formatDate(nextReservation.time, { hour: "2-digit", minute: "2-digit" })} Uhr</small></span>${bzIcon("chev", "chev")}</button>`);
   }
-  if (openTickets.length) {
-    activities.push(`<button class="bz-act" type="button" data-route="orders">
-      <span class="ic">${bzIcon("tray")}</span><span class="tx"><b>${openTickets.length} offene Bons</b><small>${readyTickets.length} abholbereit · ${openTickets.length - readyTickets.length} in Arbeit</small></span>${bzIcon("chev", "chev")}</button>`);
-  }
 
   const quick = [
     ["tables", "table", "Tisch öffnen"], ["counter", "tag", "Theke"], ["reservations", "calendar", "Reservierung"],
-    ["products", "box", "Produkte"], ["team", "team", "Team"], ["analytics", "chart", "Statistik"]
+    ["products", "box", "Produkte"], ["shifts", "clock", "Dienstplan"], ["vouchers", "gift", "Gutschein"],
+    ["reports", "report", "Tagesabschluss"], ["analytics", "chart", "Statistik"]
   ].filter(([route]) => routeAllowed(route));
+
+  const periodControl = `<div class="bz-seg" role="group" aria-label="Zeitraum">${BZ_OVERVIEW_PERIODS.map(([id, label]) => `<button type="button" class="${id === period ? "on" : ""}" data-bz-period="${id}" aria-pressed="${id === period}">${label}</button>`).join("")}</div>`;
 
   $("view").innerHTML = `
     <section class="bz-hero">
+      <div class="bz-topbar">
+        <button class="bz-searchbtn" type="button" data-bz-palette>${bzIcon("search")}<span>Suchen: Gast, Bon, Produkt …</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Strg"} K</kbd></button>
+        <span class="bz-flex"></span>
+        <button class="bz-switch" type="button" data-bz-action="account"><span class="sq">${escapeHTML(bzInitials(name))}</span><span class="nm">${escapeHTML(name)}</span>${bzIcon("chevDown")}</button>
+        ${routeAllowed("inbox") ? `<button class="bz-hround" type="button" data-route="inbox" aria-label="Postfach">${bzIcon("bell")}</button>` : ""}
+        ${routeAllowed("reservations") ? `<button class="bz-hround" type="button" data-route="reservations" aria-label="Neue Reservierung">${bzIcon("plus")}</button>` : ""}
+        <span class="hvchip-slot" data-haviko-id data-from="business" data-connect="1"></span>
+      </div>
       <div class="bz-hero-top">
-        <span class="bz-avatar">${escapeHTML(initials || "H")}</span>
+        <span class="bz-avatar">${escapeHTML(bzInitials(name))}</span>
         <div class="bz-hero-title">
           <div class="bz-name"><strong>${escapeHTML(name)}</strong>${rating ? `<span class="bz-rating">${bzIcon("star")}${rating}</span>` : ""}</div>
-          <span class="bz-status ${cashDay ? "open" : ""}"><i></i>${cashDay ? "Kassentag offen" : formatDate(new Date(), { weekday: "short" }) + " " + formatDate(new Date(), { hour: "2-digit", minute: "2-digit" })}</span>
+          <span class="bz-status ${cashDay ? "open" : ""}"><i></i>${cashDay ? `Kassentag offen${cashDay.openedAt ? ` seit ${bzTimeLabel(cashDay.openedAt)} Uhr` : ""}` : "Kassentag geschlossen"} · ${escapeHTML(formatDate(now, { weekday: "long" }))}</span>
         </div>
-        <button class="bz-hround" type="button" data-route="inbox" aria-label="Postfach">${bzIcon("bell")}</button>
-        <button class="bz-hround" type="button" data-route="reservations" aria-label="Neu">${bzIcon("plus")}</button>
+        ${periodControl}
       </div>
       <div class="bz-kpis">
-        ${canManage() ? kpi("analytics", "Tagesumsatz", escapeHTML(formatCurrency(today)), change(today, yesterday), true) : kpi(null, "Tagesumsatz", "–", "", true)}
-        ${kpi("reservations", "Gäste", String(guestsToday), `<em class="flat">${seatsTotal} Plätze</em>`)}
-        ${kpi("reservations", "Reservierungen", String(todayReservations.length), pendingReservations.length ? `<em class="down">${pendingReservations.length} offen</em>` : `<em class="flat">bestätigt</em>`)}
+        ${manager ? kpi("analytics", period === "today" ? "Tagesumsatz" : "Umsatz", escapeHTML(formatCurrency(revenue)), change(revenue, revenuePrev), true) : kpi(null, "Umsatz", "–", "", true)}
+        ${manager ? kpi("analytics", "Ø Bon", escapeHTML(formatCurrency(average)), change(average, averagePrev)) : ""}
+        ${kpi("reservations", "Gäste", String(guests), period === "today" ? `<em class="flat">${seatsTotal} Plätze</em>` : `<em class="flat">aus Reservierungen</em>`)}
+        ${kpi("reservations", "Reservierungen", String(reservationCount), period === "today" && pendingReservations.length ? `<em class="down">${pendingReservations.length} offen</em>` : `<em class="flat">${period === "today" ? "bestätigt" : escapeHTML(periodLabel)}</em>`)}
         ${kpi("tables", "Auslastung", `${utilization}%`, `<em class="flat">${activeTables.length}/${app.data.tables.length} Tische</em>`)}
         ${kpi("orders", "Bons", String(openTickets.length), `<em class="up">${readyTickets.length} fertig</em>`)}
+        ${manager ? kpi("analytics", "Trinkgeld", escapeHTML(formatCurrency(tips)), `<em class="flat">${tipCount} Zahlung${tipCount === 1 ? "" : "en"}</em>`) : ""}
       </div>
-      ${canManage() ? bzChart(trend.days) : ""}
-      ${canManage() ? `<div class="bz-hero-actions">
-        <button class="bz-glass" type="button" data-route="analytics">${bzIcon("calendar")}7 Tage</button>
-        <button class="bz-glass" type="button" data-route="reports">${bzIcon("report")}Berichte</button>
-      </div>` : ""}
+      ${manager ? `<div class="bz-chartrow">${bzOverviewChart(bzOverviewSeries(period, ranges), ranges.compareLabel, periodLabel)}${sideCard}</div>` : ""}
     </section>
     <section class="bz-sheet">
       <div id="dashboard-incident-banner"></div>
-      ${important.length ? `<div class="bz-card bz-important">
-        <h3>Jetzt wichtig</h3>
-        ${important.map((item) => `<button class="bz-imp" type="button" data-route="${item.route}">
-          <span class="ic ${item.tone}">${bzIcon(item.icon)}</span><span class="tx"><b>${escapeHTML(item.title)}</b><small>${escapeHTML(item.text)}</small></span>${bzIcon("chev", "chev")}</button>`).join("")}
-      </div>` : ""}
+      <div class="bz-grid">
+        ${importantCard}${liveCard}
+        ${reservationsCard}${sourcesCard}${productsCard}
+        ${teamCard}${reviewsCard}
+        ${websiteCard}
+      </div>
       <h2 class="bz-hello"><span>Hallo!</span> Deine Aktivitäten</h2>
       <div class="bz-acts">
         ${activities.join("") || `<div class="bz-card bz-empty"><b>Ruhiger Moment</b><small>Reservierungen und Bons erscheinen hier automatisch.</small></div>`}
@@ -1422,35 +1794,186 @@ function renderOverview() {
   `;
   renderDashboardIncidentBanner();
   loadWeatherWidget();
+  if (typeof window.havikoIDChipMount === "function") window.havikoIDChipMount();
+  if (routeAllowed("analytics")) bzFillWebsiteCard(ranges, periodLabel);
 }
 
-function bzChart(days) {
-  const w = 600, h = 150, pad = 8;
-  const max = Math.max(1, ...days.map((day) => day.total));
-  const nice = Math.ceil(max / 140) * 140 || 140;
-  const pts = days.map((day, i) => [pad + (i * (w - pad * 2)) / (days.length - 1), h - pad - (day.total / nice) * (h - pad * 2)]);
-  let path = `M${pts[0][0]},${pts[0][1]}`;
-  for (let i = 1; i < pts.length; i += 1) {
-    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], cx = (x0 + x1) / 2;
-    path += ` C${cx},${y0} ${cx},${y1} ${x1},${y1}`;
+async function bzFillWebsiteCard(ranges, periodLabel) {
+  try { await loadStatSiteDaily(); } catch (_) { /* ohne Website-Daten weiter */ }
+  const body = document.getElementById("bz-website-body");
+  if (!body) return;
+  const websiteReservations = app.data.reservations.filter((reservation) =>
+    statInRange(dateFromSwift(reservation.time), ranges.range) && ["Website", "App Clip"].includes(reservation.source));
+  if (!statHasSite) {
+    body.innerHTML = `<div class="bz-web-empty">
+      <span class="ic">${bzIcon("globe")}</span>
+      <span><b>Noch keine Haviko-Website verbunden</b><small>Mit einer Website zählt Haviko Besucher und Klicks auf Reservieren und Bestellen, ohne Cookies.</small></span>
+      <a class="bz-pillbtn" href="https://builder.haviko.de/" target="_blank" rel="noopener">Website erstellen</a>
+      ${websiteReservations.length ? `<span class="bz-muted">${websiteReservations.length} Reservierungen über Website im Zeitraum</span>` : ""}
+    </div>`;
+    return;
   }
-  const area = `${path} L${pts[pts.length - 1][0]},${h - pad} L${pts[0][0]},${h - pad} Z`;
-  const grid = [1, 2, 3].map((n) => {
-    const y = h - pad - (n / 3) * (h - pad * 2);
-    return `<line x1="0" x2="${w}" y1="${y}" y2="${y}" />`;
-  }).join("");
-  const ylabels = [1, 2, 3].map((n) => `<span style="top:${((h - pad - (n / 3) * (h - pad * 2)) / h) * 100}%">${Math.round((nice / 3) * n)}</span>`).join("");
-  const label = (d) => d.toLocaleDateString("de-DE", { day: "numeric", month: "short" });
-  return `<div class="bz-chart">
-    <div class="bz-plot"><div class="bz-ylabels">${ylabels}</div>
-    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Umsatz der letzten 7 Tage">
-      <defs><linearGradient id="bzfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3ddc97" stop-opacity=".35"/><stop offset="1" stop-color="#3ddc97" stop-opacity="0"/></linearGradient></defs>
-      <g class="grid">${grid}</g>
-      <path class="area" d="${area}" fill="url(#bzfill)"/>
-      <path class="line" d="${path}" pathLength="1"/>
-    </svg><i class="bz-dot" style="left:${(pts[pts.length - 1][0] / w) * 100}%;top:${(pts[pts.length - 1][1] / h) * 100}%"></i></div>
-    <div class="bz-axis"><span>${label(days[0].date)}</span><span>${label(days[3].date)}</span><span>${label(days[6].date)}</span></div>
+  const spark = (key) => {
+    const values = [];
+    for (let i = 6; i >= 0; i -= 1) {
+      const day = new Date(); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - i);
+      values.push(statSiteSum([day, new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)], key));
+    }
+    const max = Math.max(1, ...values);
+    return `<div class="bz-spark">${values.map((value) => `<i style="height:${Math.max(6, Math.round((value / max) * 100))}%" title="${value}"></i>`).join("")}</div>`;
+  };
+  const visitors = statSiteSum(ranges.range, "visitors");
+  const visitorsPrev = statSiteSum(ranges.compare, "visitors");
+  const clicks = statSiteSum(ranges.range, "clicks");
+  const pct = visitorsPrev ? Math.round(((visitors - visitorsPrev) / visitorsPrev) * 100) : null;
+  body.innerHTML = `<div class="bz-web">
+    <div><small>Besucher · ${escapeHTML(periodLabel)}</small><b>${visitors}</b>${pct != null ? `<em class="${pct >= 0 ? "up" : "down"}">${pct >= 0 ? "+" : "−"}${Math.abs(pct)}%</em>` : ""}${spark("visitors")}</div>
+    <div><small>Klicks auf Reservieren und Bestellen</small><b>${clicks}</b>${spark("clicks")}</div>
+    <div><small>Reservierungen über Website</small><b>${websiteReservations.length}</b><em class="flat">von ${app.data.reservations.filter((reservation) => statInRange(dateFromSwift(reservation.time), ranges.range)).length}</em></div>
   </div>`;
+}
+
+function bzOpenGoalEditor() {
+  const current = Number(localStorage.getItem(bzOverviewKey("goal")) || 0);
+  openModal({
+    eyebrow: "Startseite",
+    title: "Tagesziel",
+    body: `<label class="field"><span>Umsatzziel pro Tag in Euro</span><input id="bz-goal-input" type="number" min="0" step="50" inputmode="decimal" value="${current || ""}" placeholder="z. B. 2500"></label>
+      <p class="field-hint">Das Ziel wird in diesem Browser gespeichert und nur auf der Startseite angezeigt. Leer lassen, um es zu entfernen.</p>`,
+    footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" id="bz-goal-save">Speichern</button>`
+  });
+  $("bz-goal-save").addEventListener("click", () => {
+    const value = Math.max(0, Number(String($("bz-goal-input").value).replace(",", ".")) || 0);
+    if (value > 0) localStorage.setItem(bzOverviewKey("goal"), String(value));
+    else localStorage.removeItem(bzOverviewKey("goal"));
+    closeModal();
+    if (app.route === "overview") renderOverview();
+  });
+}
+
+function bzOverviewClick(event) {
+  if (app.route !== "overview") return;
+  const periodButton = event.target.closest("[data-bz-period]");
+  if (periodButton) {
+    localStorage.setItem(bzOverviewKey("period"), periodButton.dataset.bzPeriod);
+    renderOverview();
+    return;
+  }
+  const action = event.target.closest("[data-bz-action]")?.dataset.bzAction;
+  if (action === "goal") bzOpenGoalEditor();
+  if (action === "account") openAccountMenu();
+}
+
+// ---------- Suche und Befehle (Cmd/Strg + K) ----------
+const bzPalette = { open: false, items: [], index: 0 };
+
+function bzNormalize(text) {
+  return String(text || "").toLocaleLowerCase("de-DE").normalize("NFD").replace(/[̀-ͯ]/g, "");
+}
+
+function bzPaletteResults(query) {
+  const q = bzNormalize(query.trim());
+  const match = (text) => !q || bzNormalize(text).includes(q);
+  const groups = [];
+  const actions = [
+    ["reservations", "plus", "Neue Reservierung", "Reservierungen", () => { navigate("reservations"); setTimeout(() => openReservationEditor(), 60); }],
+    ["tables", "table", "Tisch öffnen", "Tische", () => navigate("tables")],
+    ["counter", "tag", "Theke öffnen", "Verkauf", () => navigate("counter")],
+    ["reports", "report", "Tagesabschluss", "Berichte", () => navigate("reports")],
+    ["shifts", "clock", "Dienstplan", "Schicht", () => navigate("shifts")],
+    ["analytics", "chart", "Statistik öffnen", "Auswertung", () => navigate("analytics")]
+  ].filter(([route, , title]) => routeAllowed(route) && match(title))
+    .map(([, icon, title, sub, run]) => ({ icon, tone: "purple", title, sub, run }));
+  if (actions.length) groups.push(["Aktionen", actions]);
+  const areas = roleRouteList().filter((route) => match(route.title))
+    .map((route) => ({ icon: BZ_ROUTE_ICONS[route.id] || "grid", tone: "green", title: route.title, sub: "Bereich", run: () => navigate(route.id) }));
+  if (areas.length) groups.push(["Bereiche", q ? areas.slice(0, 6) : areas.slice(0, 4)]);
+  if (q) {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const reservations = app.data.reservations
+      .filter((reservation) => match(reservation.name) || match(reservation.phone) || match(reservation.email))
+      .sort((a, b) => Math.abs(dateFromSwift(a.time) - today) - Math.abs(dateFromSwift(b.time) - today))
+      .slice(0, 5)
+      .map((reservation) => ({
+        icon: "calendar", tone: "blue", title: `${reservation.name || "Gast"} · ${reservation.guests || 0} Pers.`,
+        sub: `${formatDate(reservation.time, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${reservation.status || ""}`,
+        run: () => { app.reservationDate = localDateInput(dateFromSwift(reservation.time)); navigate("reservations"); setTimeout(() => openReservationEditor(reservation.id), 60); }
+      }));
+    if (reservations.length && routeAllowed("reservations")) groups.push(["Reservierungen", reservations]);
+    const tableQuery = q.replace(/^tisch\s*/, "");
+    const tables = tableQuery ? app.data.tables
+      .filter((table) => { const name = bzNormalize(String(table.name || "")); return name === tableQuery || name.startsWith(tableQuery); })
+      .sort((a, b) => (bzNormalize(String(b.name)) === tableQuery) - (bzNormalize(String(a.name)) === tableQuery))
+      .slice(0, 4)
+      .map((table) => ({ icon: "table", tone: "green", title: `Tisch ${table.name}`, sub: [table.area, table.status].filter(Boolean).join(" · "), run: () => { navigate("tables"); setTimeout(() => openTable(table.id), 60); } })) : [];
+    if (tables.length && routeAllowed("tables")) groups.push(["Tische", tables]);
+    const tickets = app.data.tickets
+      .filter((ticket) => !["Serviert", "Abgebrochen"].includes(ticket.status) && (match(ticket.table) || match(String(ticket.orderNumber || ""))))
+      .slice(0, 4)
+      .map((ticket) => ({ icon: "tray", tone: "orange", title: `${ticket.table || "Bon"}${ticket.orderNumber ? ` · #${ticket.orderNumber}` : ""}`, sub: ticket.status, run: () => navigate("orders") }));
+    if (tickets.length && routeAllowed("orders")) groups.push(["Bons", tickets]);
+    const products = app.data.products.filter((product) => match(product.name)).slice(0, 5)
+      .map((product) => ({ icon: "box", tone: "green", title: product.name, sub: [product.category, product.price != null ? formatCurrency(product.price) : ""].filter(Boolean).join(" · "), run: () => navigate("products") }));
+    if (products.length && routeAllowed("products")) groups.push(["Produkte", products]);
+    const team = app.data.team.filter((member) => match(member.name) || match(member.displayName)).slice(0, 5)
+      .map((member) => ({ icon: "team", tone: "blue", title: member.name || member.displayName || "Mitarbeiter", sub: member.role || "Team", run: () => navigate(routeAllowed("team") ? "team" : "shifts") }));
+    if (team.length && (routeAllowed("team") || routeAllowed("shifts"))) groups.push(["Team", team]);
+  }
+  return groups;
+}
+
+function bzRenderPalette() {
+  const root = document.getElementById("bz-palette");
+  if (!root) return;
+  const groups = bzPaletteResults(root.querySelector("input").value);
+  bzPalette.items = groups.flatMap(([, items]) => items);
+  bzPalette.index = Math.min(bzPalette.index, Math.max(0, bzPalette.items.length - 1));
+  let n = -1;
+  root.querySelector(".bz-pal-list").innerHTML = groups.length ? groups.map(([title, items]) => `<div class="bz-pal-grp"><h6>${escapeHTML(title)}</h6>${items.map((item) => {
+    n += 1;
+    return `<button type="button" class="bz-pal-it ${n === bzPalette.index ? "on" : ""}" data-pal-index="${n}"><span class="ic ${item.tone}">${bzIcon(item.icon)}</span><span class="tx"><b>${escapeHTML(item.title)}</b>${item.sub ? `<small>${escapeHTML(item.sub)}</small>` : ""}</span>${bzIcon("chev", "chev")}</button>`;
+  }).join("")}</div>`).join("") : `<p class="bz-pal-empty">Nichts gefunden. Probiere einen Namen, eine Tischnummer oder ein Produkt.</p>`;
+  root.querySelector(".bz-pal-it.on")?.scrollIntoView({ block: "nearest" });
+}
+
+function bzClosePalette() {
+  document.getElementById("bz-palette")?.remove();
+  bzPalette.open = false;
+}
+
+function bzRunPaletteItem(index) {
+  const item = bzPalette.items[index];
+  bzClosePalette();
+  if (item) item.run();
+}
+
+function bzOpenPalette() {
+  if (!app.data || bzPalette.open) return;
+  bzPalette.open = true;
+  bzPalette.index = 0;
+  const root = document.createElement("div");
+  root.id = "bz-palette";
+  root.className = "bz-pal-backdrop";
+  root.innerHTML = `<div class="bz-pal" role="dialog" aria-modal="true" aria-label="Suchen">
+    <label class="bz-pal-q">${bzIcon("search")}<input type="search" placeholder="Gast, Tisch, Bon, Produkt, Mitarbeiter oder Bereich" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></label>
+    <div class="bz-pal-list"></div>
+  </div>`;
+  document.body.appendChild(root);
+  const input = root.querySelector("input");
+  input.addEventListener("input", () => { bzPalette.index = 0; bzRenderPalette(); });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") { event.preventDefault(); bzPalette.index = Math.min(bzPalette.items.length - 1, bzPalette.index + 1); bzRenderPalette(); }
+    if (event.key === "ArrowUp") { event.preventDefault(); bzPalette.index = Math.max(0, bzPalette.index - 1); bzRenderPalette(); }
+    if (event.key === "Enter") { event.preventDefault(); bzRunPaletteItem(bzPalette.index); }
+    if (event.key === "Escape") { event.preventDefault(); bzClosePalette(); }
+  });
+  root.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-pal-index]");
+    if (item) { bzRunPaletteItem(Number(item.dataset.palIndex)); return; }
+    if (!event.target.closest(".bz-pal")) bzClosePalette();
+  });
+  bzRenderPalette();
+  input.focus();
 }
 
 const BZ_ROUTE_ICONS = {
@@ -7080,3 +7603,23 @@ updateOnlineStatus();
 if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
   window.__haviko = { app, normalizeState, showWorkspace, navigate, render };
 }
+
+// Startseite und Suche: zusätzliche Icons und Ereignisse
+Object.assign(BZ_ICONS, {
+  chevDown: '<path d="M6 9l6 6 6-6"/>',
+  swap: '<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>'
+});
+document.addEventListener("keydown", (event) => {
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+    if (!app.data || $("app-shell")?.classList.contains("hidden")) return;
+    event.preventDefault();
+    if (bzPalette.open) bzClosePalette(); else bzOpenPalette();
+  }
+});
+document.addEventListener("click", (event) => {
+  if (event.target.closest("[data-bz-palette]")) bzOpenPalette();
+});
+$("view").addEventListener("click", bzOverviewClick);
+document.querySelectorAll(".bz-head-search kbd").forEach((el) => { el.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Strg K"; });
+

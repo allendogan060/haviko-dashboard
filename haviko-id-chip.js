@@ -54,11 +54,19 @@
       '<a role="menuitem" href="https://builder.haviko.de/">' + svg(I.layout) + "Website Builder</a>" +
       '<a role="menuitem" href="https://gastportal.haviko.de/">' + svg(I.bag) + "Gastportal</a></div></div>";
     const btn = slot.querySelector(".hvchip-btn"), menu = slot.querySelector(".hvchip-menu");
-    const close = () => { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); };
-    btn.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; btn.setAttribute("aria-expanded", String(!menu.hidden)); };
-    document.addEventListener("click", (e) => { if (!slot.contains(e.target)) close(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    btn.onclick = (e) => { e.stopPropagation(); const open = menu.hidden; closeAll(); menu.hidden = !open; btn.setAttribute("aria-expanded", String(open)); };
   }
+  // Ein gemeinsamer Listener für alle Chips, auch für später eingefügte (Business-Startseite rendert neu).
+  function closeAll(except) {
+    document.querySelectorAll(".hvchip").forEach((chip) => {
+      if (except && chip.contains(except)) return;
+      const m = chip.querySelector(".hvchip-menu"), b = chip.querySelector(".hvchip-btn");
+      if (m) m.hidden = true;
+      if (b) b.setAttribute("aria-expanded", "false");
+    });
+  }
+  document.addEventListener("click", (e) => closeAll(e.target));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); });
   const css = document.createElement("style");
   css.textContent = ".hvchip{position:relative;display:inline-flex}.hvchip-btn{width:38px;height:38px;border-radius:50%;border:0;background:linear-gradient(150deg,#0a8f70,#0a5a49);color:#fff;font-weight:800;font-size:13px;cursor:pointer;overflow:hidden;padding:0;box-shadow:0 0 0 2px #fff,0 4px 12px rgba(8,55,45,.2)}" +
     ".hvchip-btn img,.hvchip-av img{width:100%;height:100%;object-fit:cover}.hvchip-btn:focus-visible{outline:2px solid #0a8f70;outline-offset:3px}" +
@@ -69,7 +77,14 @@
     ".hvchip-menu a{display:flex;align-items:center;gap:10px;padding:10px;border-radius:11px;color:inherit;text-decoration:none;font-weight:600;font-size:14px}.hvchip-menu a svg{color:#0a8f70}.hvchip-menu a:hover{background:#f3f6f4}" +
     ".hvchip-connect{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;border:1px solid #cfe3dc;background:#fff;color:#0a5a49;font-weight:700;font-size:13px;text-decoration:none;white-space:nowrap}.hvchip-connect:hover{background:#eef7f3}";
   document.head.appendChild(css);
-  const slots = document.querySelectorAll("[data-haviko-id]");
-  if (!slots.length) return;
-  profile().then((p) => slots.forEach((s) => mount(s, p))).catch(() => slots.forEach((s) => mount(s, null)));
+  let pending = null;
+  function mountAll() {
+    const slots = [...document.querySelectorAll("[data-haviko-id]:not([data-mounted])")];
+    if (!slots.length) return;
+    slots.forEach((s) => { s.dataset.mounted = "1"; });
+    if (!pending) pending = profile().catch(() => null);
+    pending.then((p) => slots.forEach((s) => mount(s, p)));
+  }
+  window.havikoIDChipMount = mountAll;
+  mountAll();
 })();
