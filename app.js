@@ -424,7 +424,10 @@ async function parseResponse(response) {
       value?.error_description ||
       value?.hint ||
       `Anfrage fehlgeschlagen (${response.status})`;
-    throw new Error(message);
+    const failure = new Error(message);
+    // A-31: DETAIL unterscheidet zweiten Faktor ("second_factor") und Gerätewechsel ("device_switch")
+    failure.details = typeof value?.details === "string" ? value.details : "";
+    throw failure;
   }
   return value;
 }
@@ -1021,6 +1024,9 @@ async function savePatch(patch, message = "Gespeichert") {
 function friendlyError(error) {
   const message = String(error?.message || "Unbekannter Fehler");
   if (message.includes("approval_required")) {
+    if (String(error?.details || "").includes("second_factor")) {
+      return "Für dieses Konto ist eine zusätzliche Bestätigung aktiv. Melde dich auf login.haviko.de an und bestätige dort mit Code, Authenticator oder in der Haviko-App.";
+    }
     return "Dieses Konto ist auf einem anderen Gerät angemeldet. Melde dich auf login.haviko.de an und bestätige den Wechsel in der Haviko-App.";
   }
   if (message.includes("Invalid restaurant credentials")) {
