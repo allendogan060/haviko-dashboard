@@ -3311,8 +3311,34 @@ const STAT_METRICS = {
   average: { title: "Ø Bestellwert", symbol: "Ø", kind: "money", owner: true },
   tips: { title: "Trinkgeld", symbol: "♡", kind: "money", owner: true },
   reservations: { title: "Reservierungen", symbol: "□", kind: "count" },
-  guests: { title: "Reservierungsgäste", symbol: "◎", kind: "count" }
+  guests: { title: "Reservierungsgäste", symbol: "◎", kind: "count" },
+  website: { title: "Website-Besucher", symbol: "◍", kind: "count", website: true },
+  websiteClicks: { title: "Website-Klicks (Reservieren, Bestellen)", symbol: "↗", kind: "count", website: true }
 };
+// Tageswerte der HAVIKO-Websites (cookielos gezählt), einmal pro Sitzung geladen
+let statSiteDaily = null;
+let statHasSite = false;
+async function loadStatSiteDaily() {
+  if (statSiteDaily !== null || !app.workspace?.restaurantId) return;
+  statSiteDaily = {};
+  try {
+    const sites = await rpc("restaurant_site_stats", { p_restaurant_id: app.workspace.restaurantId });
+    statHasSite = Array.isArray(sites) && sites.length > 0;
+    if (!statHasSite) return;
+    const rows = await rpc("restaurant_site_daily", { p_restaurant_id: app.workspace.restaurantId, p_days: 400 });
+    (rows || []).forEach((r) => { statSiteDaily[r.day] = r; });
+  } catch { statSiteDaily = {}; statHasSite = false; }
+  if (statHasSite && document.getElementById("stat-period")) renderAnalytics();
+}
+function statSiteSum(range, key) {
+  let total = 0;
+  for (let d = new Date(range[0]); d < range[1]; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+    const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const r = statSiteDaily?.[k];
+    if (r) total += key === "clicks" ? Number(r.reservation_clicks || 0) + Number(r.order_clicks || 0) : Number(r.visitors || 0);
+  }
+  return total;
+}
 const STAT_PERIODS = [
   ["today", "Heute"], ["yesterday", "Gestern"], ["7", "Letzte 7 Tage"], ["28", "Letzte 28 Tage"], ["90", "Letzte 90 Tage"],
   ["week", "Diese Woche"], ["lastweek", "Letzte Woche"], ["month", "Dieser Monat"], ["lastmonth", "Letzter Monat"], ["year", "Dieses Jahr"]
@@ -3371,6 +3397,8 @@ function statValue(metricKey, range) {
     case "tips": return payments.reduce((total, p) => total + Number(p.tipAmount || 0), 0);
     case "reservations": return reservations.length;
     case "guests": return reservations.reduce((total, r) => total + Number(r.guests || 0), 0);
+    case "website": return statSiteSum(range, "visitors");
+    case "websiteClicks": return statSiteSum(range, "clicks");
     default: return 0;
   }
 }
@@ -3416,7 +3444,9 @@ function statCSV(range, compareRange, keys) {
 
 function renderAnalytics() {
   const isOwner = app.workspace?.role === "restaurant_manager";
-  const allowed = Object.keys(STAT_METRICS).filter((k) => isOwner || !STAT_METRICS[k].owner);
+  loadStatSiteDaily();
+  const hasSite = statHasSite;
+  const allowed = Object.keys(STAT_METRICS).filter((k) => (isOwner || !STAT_METRICS[k].owner) && (!STAT_METRICS[k].website || hasSite));
   let selected = statSelected().filter((k) => allowed.includes(k));
   if (!selected.length) selected = allowed.slice(0, 4);
   if (!allowed.includes(statState.metric)) statState.metric = selected[0];
