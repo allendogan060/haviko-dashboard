@@ -857,6 +857,14 @@ button.sc-hint:hover { border-color: #cfe0d9; }
 .sc-funnel-rate .bz-i { width: 14px; height: 14px; }
 .sc-funnel-rate span { font-weight: 600; color: var(--bz-muted); font-size: 12px; }
 .sc-funnel-rate b { font-weight: 800; white-space: nowrap; }
+.sc-funnel-money { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 12px 14px; border-radius: 14px; background: linear-gradient(135deg, rgba(9, 115, 92, .12), rgba(9, 64, 56, .05)); color: var(--bz-ink); }
+.sc-funnel-money .bz-i { width: 20px; height: 20px; flex: none; color: var(--bz-action); }
+.sc-funnel-money b { display: block; font: 850 19px var(--bz-rounded); font-variant-numeric: tabular-nums; }
+.sc-funnel-money span { font-size: 13px; font-weight: 650; }
+.sc-funnel-money small { margin-left: auto; text-align: right; font-size: 12px; line-height: 1.45; color: var(--bz-muted); }
+.sc-funnel-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; }
+.sc-funnel-tags span { padding: 4px 10px; border-radius: 999px; background: #f6f2ec; font-weight: 650; color: var(--bz-ink); }
+.sc-funnel-tags .lbl { padding: 0 4px 0 0; background: none; color: var(--bz-muted); font-weight: 600; }
 .sc-print-name { display: none; }
 .sc-facts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .sc-facts span { padding: 7px 12px; border-radius: 999px; background: #f6f2ec; font-size: 13px; color: var(--bz-muted); }

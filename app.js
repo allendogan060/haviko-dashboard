@@ -4949,22 +4949,44 @@ function scCategoryHTML(tab, range, cmpRange) {
 }
 
 /* ---------- Funnel ---------- */
+const SC_CAMPAIGNS = { flyer: "Flyer", qr: "QR-Code", social: "Social Media", newsletter: "Newsletter", google: "Google", aktion: "Aktion" };
 function scFunnelSteps(f) {
+  const visitors = ["Website-Besucher", Number(f.visitors || 0)];
   return {
-    reservation: [["Website-Besucher", Number(f.visitors || 0)], ["Klicks auf Reservieren", Number(f.reservation_clicks || 0)], ["Reservierungen über die Website", Number(f.website_reservations || 0)]],
-    order: [["Website-Besucher", Number(f.visitors || 0)], ["Klicks auf Bestellen", Number(f.order_clicks || 0)], ["Online-Bestellungen", Number(f.online_orders || 0)]]
+    reservation: [visitors, ["Klicks auf Reservieren", Number(f.reservation_clicks || 0)], ["Reservierungen über die Website", Number(f.website_reservations || 0)]],
+    // Bestellungen ab der Migration website_shop_funnel echt zugeordnet; ältere Server liefern nur online_orders
+    order: [visitors, ["Klicks auf Bestellen", Number(f.order_clicks || 0)],
+      f.website_orders == null ? ["Online-Bestellungen", Number(f.online_orders || 0)] : ["Bestellungen über die Website", Number(f.website_orders || 0)]],
+    voucher: [visitors, ["Klicks auf Gutscheine", Number(f.voucher_clicks || 0)], ["Gutscheinanfragen", Number(f.voucher_requests || 0)]]
   };
 }
-function scFunnelBlock(title, steps, cmpSteps) {
+// attributed: Stufen sind einander zugeordnet (Quote je Vorstufe), sonst Quote bezogen auf die Besucher
+function scFunnelBlock(title, steps, cmpSteps, attributed = false, extra = "") {
   const max = Math.max(steps[0][1], ...steps.map((s) => s[1]), 1);
   return `<div class="sc-funnel"><h3>${escapeHTML(title)}</h3>${steps.map(([label, value], i) => {
-    // Quoten immer bezogen auf die Besucher; die letzte Stufe ist nicht je Besuch zugeordnet
-    const rate = i > 0 && steps[0][1] ? value / steps[0][1] * 100 : null;
+    const base = i > 0 ? (attributed ? steps[i - 1][1] : steps[0][1]) : 0;
+    const rate = i > 0 && base ? value / base * 100 : null;
+    const hint = attributed ? (i === 1 ? "der Besucher" : "der Klicks") : (i === 2 ? "bezogen auf die Besucher, nicht je Besuch zugeordnet" : "der Besucher");
     const cmp = cmpSteps?.[i]?.[1];
-    return `${i > 0 ? `<div class="sc-funnel-rate">${bzIcon("arrowDown")}<b>${rate == null ? "–" : `${scNumber(rate, rate < 10 ? 1 : 0)} %`}</b><span>${i === 2 ? "bezogen auf die Besucher, nicht je Besuch zugeordnet" : "der Besucher"}</span></div>` : ""}
+    return `${i > 0 ? `<div class="sc-funnel-rate">${bzIcon("arrowDown")}<b>${rate == null ? "–" : `${scNumber(rate, rate < 10 ? 1 : 0)} %`}</b><span>${escapeHTML(hint)}</span></div>` : ""}
       <div class="sc-funnel-step"><span class="bar" style="width:${Math.max(3, Math.round(value / max * 100))}%"></span>
         <span class="tx"><b>${escapeHTML(scNumber(value))}</b>${escapeHTML(label)}</span>${cmp != null ? `<small>Vergleich ${escapeHTML(scNumber(cmp))}</small>` : ""}</div>`;
-  }).join("")}</div>`;
+  }).join("")}${extra}</div>`;
+}
+// Umsatz über die Website (nur Inhaber und Restaurantleitung) und Kampagnen
+function scFunnelOrderExtra(data, cmp) {
+  let html = "";
+  if (data.website_revenue != null) {
+    const rev = Number(data.website_revenue || 0), orders = Number(data.website_orders || 0), online = Number(data.online_revenue || 0);
+    const details = [orders ? `Ø ${scMoney(rev / orders)} je Bestellung` : "", online > 0 ? `${scNumber(rev / online * 100, 0)} % des Online-Umsatzes` : ""].filter(Boolean).join(" · ");
+    html += `<div class="sc-funnel-money">${bzIcon("chart")}<div><b>${escapeHTML(scMoney(rev))}</b><span>Umsatz über die Website</span></div>
+      <small>${escapeHTML(details)}${cmp && cmp.website_revenue != null ? `<br>Vergleich ${escapeHTML(scMoney(Number(cmp.website_revenue || 0)))}` : ""}</small></div>`;
+  }
+  const camps = Array.isArray(data.website_campaigns) ? data.website_campaigns.filter((c) => SC_CAMPAIGNS[c?.campaign]) : [];
+  if (camps.length) {
+    html += `<div class="sc-funnel-tags"><span class="lbl">Nach Kampagne</span>${camps.map((c) => `<span>${escapeHTML(SC_CAMPAIGNS[c.campaign])} · ${escapeHTML(scNumber(Number(c.orders || 0)))}${c.revenue != null ? ` · ${escapeHTML(scMoney(Number(c.revenue || 0)))}` : ""}</span>`).join("")}</div>`;
+  }
+  return html;
 }
 function scFunnelHTML(range, cmpRange, compact = false) {
   const f = scNeed("stats_funnel", { p_from: range.from, p_to: range.to });
@@ -4974,18 +4996,20 @@ function scFunnelHTML(range, cmpRange, compact = false) {
   const data = f.data;
   if (!data.has_site) {
     return `<div class="sc-empty">${bzIcon("funnel")}<div><b>Für den Funnel wird eine HAVIKO-Website benötigt</b>
-      <p>Der Funnel zeigt, wie viele Besucher auf Reservieren oder Bestellen klicken und wie viele Reservierungen und Bestellungen online eingehen.</p>
+      <p>Der Funnel zeigt, wie viele Besucher auf Reservieren, Bestellen oder Gutscheine klicken und wie viele Reservierungen, Bestellungen und Umsatz daraus entstehen.</p>
       <a class="primary" href="https://builder.haviko.de/" target="_blank" rel="noopener">Website erstellen</a></div></div>`;
   }
   const steps = scFunnelSteps(data);
   const cmpSteps = fc.data ? scFunnelSteps(fc.data) : null;
-  const blocks = `${scFunnelBlock("Reservieren", steps.reservation, cmpSteps?.reservation)}${data.has_direct ? scFunnelBlock("Bestellen", steps.order, cmpSteps?.order) : ""}`;
+  const attributed = data.website_orders != null;
+  const vouchers = Number(data.voucher_clicks || 0) + Number(data.voucher_requests || 0) + Number(fc.data?.voucher_clicks || 0) + Number(fc.data?.voucher_requests || 0) > 0;
+  const blocks = `${scFunnelBlock("Reservieren", steps.reservation, cmpSteps?.reservation)}${data.has_direct ? scFunnelBlock("Bestellen", steps.order, cmpSteps?.order, attributed, attributed ? scFunnelOrderExtra(data, fc.data) : "") : ""}${vouchers ? scFunnelBlock("Gutscheine", steps.voucher, cmpSteps?.voucher, true) : ""}`;
   if (compact) return `<div class="sc-funnels compact">${blocks}</div>`;
   return `<section class="section"><header class="section-header"><div><h2>Conversion-Funnel</h2><span>${escapeHTML(scSpan(range))}${fc.data ? ` · Vergleich ${escapeHTML(scSpan(cmpRange))}` : ""}</span></div></header>
     <div class="section-body"><div class="sc-funnels">${blocks}</div>
     <div class="sc-facts"><span><b>${escapeHTML(scNumber(Number(data.views || 0)))}</b> Seitenaufrufe</span><span><b>${escapeHTML(scNumber(Number(data.phone_clicks || 0)))}</b> Klicks auf Anrufen</span>
-      <span><b>${escapeHTML(scNumber(Number(data.app_reservations || 0)))}</b> Reservierungen über die App</span>${data.has_direct ? `<span><b>${escapeHTML(scNumber(Number(data.online_orders_cancelled || 0)))}</b> stornierte Online-Bestellungen</span>` : ""}</div>
-    <p class="sc-note">${bzIcon("info")}<span>So wird gezählt: Besucher und Klicks stammen von deinen HAVIKO-Websites und werden ohne Cookies erfasst. Reservierungen und Bestellungen werden nicht einzelnen Besuchen zugeordnet. Die letzte Stufe zeigt deshalb alle Online-Eingänge im Zeitraum, auch solche, die nicht über die Website kamen. Telefonische Reservierungen nach einem Klick auf Anrufen sind nicht enthalten.</span></p>
+      <span><b>${escapeHTML(scNumber(Number(data.app_reservations || 0)))}</b> Reservierungen über die App</span>${data.has_direct ? `<span><b>${escapeHTML(scNumber(Number(data.online_orders || 0)))}</b> Online-Bestellungen insgesamt</span><span><b>${escapeHTML(scNumber(Number(data.online_orders_cancelled || 0)))}</b> stornierte Online-Bestellungen</span>` : ""}</div>
+    <p class="sc-note">${bzIcon("info")}<span>So wird gezählt: Besucher und Klicks stammen von deinen HAVIKO-Websites und werden ohne Cookies erfasst. ${attributed ? "Bestellungen und Umsatz über die Website sind Bestellungen, die nach einem Klick auf Bestellen auf deiner Website im HAVIKO Abholshop eingehen (im selben Browser-Tab, bis zu 12 Stunden), ohne Stornos und Ablehnungen. " : ""}Reservierungen werden nicht einzelnen Besuchen zugeordnet; die letzte Stufe beim Reservieren zeigt alle Online-Reservierungen im Zeitraum. Gutscheinanfragen von der Gutscheinseite deiner Website landen in deinem Website-Postfach. Telefonische Reservierungen nach einem Klick auf Anrufen sind nicht enthalten.</span></p>
     </div></section>`;
 }
 
