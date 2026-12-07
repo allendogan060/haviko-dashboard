@@ -3918,7 +3918,8 @@ function statValue(metricKey, range) {
   const tickets = (app.data.tickets || []).filter((t) => statInRange(dateFromSwift(t.createdAt), range));
   const reservations = (app.data.reservations || []).filter((r) => statInRange(dateFromSwift(r.time), range)
     && !["Storniert", "Nicht erschienen", "Warteliste"].includes(r.status) && r.source !== "Walk-in");
-  const sum = payments.reduce((total, p) => total + Number(p.amount || 0), 0);
+  // Umsatz ohne Trinkgeld (saleAmount), wie in der App und in der Statistikzentrale
+  const sum = payments.reduce((total, p) => total + Number(p.saleAmount ?? p.amount ?? 0), 0);
   switch (metricKey) {
     case "revenue": return sum;
     case "orders": return new Set(tickets.map((t) => t.orderNumber)).size;
@@ -3971,7 +3972,8 @@ function statCSV(range, compareRange, keys) {
   return [header, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\n");
 }
 
-function renderAnalytics() {
+// Bisherige Ansicht aus den Zustandsdaten; wird genutzt, solange die Statistik-Funktionen auf dem Server fehlen
+function renderAnalyticsLegacy() {
   const isOwner = app.workspace?.role === "restaurant_manager";
   loadStatSiteDaily();
   const hasSite = statHasSite;
@@ -4075,6 +4077,1476 @@ function paymentMethodRows(payments) {
   return entries.length ? entries.map(([name, amount]) => `
     <div class="compact-row"><span class="activity-icon">€</span><div class="activity-copy"><strong>${escapeHTML(name)}</strong><span>Zahlungen</span></div><strong>${formatCurrency(amount)}</strong></div>`).join("") : emptyHTML("Noch keine Zahlungen", "Zahlungsarten werden nach dem Kassieren ausgewertet.");
 }
+
+/* ---------- Statistikzentrale: Registry vom Server, Zeitzone, Diagramme, Dashboards, Ziele, Berichte ---------- */
+const SC_PERIODS = [
+  ["today", "Heute"], ["yesterday", "Gestern"], ["7", "Letzte 7 Tage"], ["28", "Letzte 28 Tage"], ["90", "Letzte 90 Tage"],
+  ["week", "Diese Woche"], ["lastweek", "Letzte Woche"], ["month", "Dieser Monat"], ["lastmonth", "Letzter Monat"],
+  ["year", "Dieses Jahr"], ["lastyear", "Letztes Jahr"], ["custom", "Individuell"]
+];
+const SC_COMPARE = [
+  ["previous", "Vorheriger Zeitraum"], ["week", "Vorwoche"], ["year", "Vorjahr"],
+  ["weekday", "Gleicher Wochentag (Ø 4 Wochen)"], ["goal", "Ziel"], ["none", "Kein Vergleich"]
+];
+// Kategorische Farben (geprüft auf Farbsehschwäche und Abstand), feste Reihenfolge; "Weitere" grau
+const SC_COLORS = ["#0a8f70", "#2878c7", "#e76624", "#7a55b3", "#d28e05", "#c83d4d"];
+const SC_OTHER = "#a3aca9";
+// Individueller Zeitraum: höchstens ein Jahr (der Server erlaubt 400 Tage, der Vergleich "gleicher Wochentag" braucht 3 Wochen mehr)
+const SC_MAX_DAYS = 366;
+const SC_WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+const SC_WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const SC_RANKED_DIMS = ["products", "site_page", "site_referrer", "team_hours"];
+const SC_CARD_TYPES = [
+  ["kpi", "Kennzahl"], ["line", "Liniendiagramm"], ["bar", "Balkendiagramm"], ["heatmap", "Heatmap Wochentag × Stunde"],
+  ["donut", "Ringdiagramm (Anteile)"], ["stacked", "Gestapelte Balken (Verlauf)"], ["hints", "Hinweise"], ["goals", "Ziele"], ["funnel", "Conversion-Funnel"]
+];
+const SC_ICONS = {
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  drag: '<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>',
+  left: '<path d="M15 6l-6 6 6 6"/>',
+  right: '<path d="M9 6l6 6-6 6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  printer: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
+  funnel: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
+  refresh: '<path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/>',
+  calendarDay: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><rect x="8" y="13" width="4" height="4" rx="1"/>'
+};
+Object.entries(SC_ICONS).forEach(([key, value]) => { if (!BZ_ICONS[key]) BZ_ICONS[key] = value; });
+
+const SC = {
+  rid: null, stamp: null, reg: null, regError: null, regLoading: false, unavailable: false,
+  tab: "overview", period: "28", from: null, to: null, compare: "previous",
+  filters: {}, metric: {}, chart: {}, dimView: {},
+  dashId: null, dashboards: null, dashLoading: false, editing: null,
+  cache: new Map(), stale: new Map(), charts: {}, detail: {}, colorMap: {}, renderQueued: false
+};
+
+/* Datum als Text JJJJ-MM-TT, gerechnet in UTC, damit Tage in der Zeitzone des Restaurants stabil bleiben */
+const scD = (s) => new Date(`${s}T00:00:00Z`);
+const scS = (d) => d.toISOString().slice(0, 10);
+function scAdd(s, n) { const d = scD(s); d.setUTCDate(d.getUTCDate() + n); return scS(d); }
+function scDays(from, to) { return Math.round((scD(to) - scD(from)) / 86400000) + 1; }
+function scDow(s) { return (scD(s).getUTCDay() + 6) % 7; }
+function scMonthStart(s) { return `${s.slice(0, 8)}01`; }
+function scMonthDays(s) { const d = scD(scMonthStart(s)); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); }
+function scAddMonths(s, n) {
+  const d = scD(s); const day = d.getUTCDate(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n);
+  d.setUTCDate(Math.min(day, scMonthDays(scS(d)))); return scS(d);
+}
+function scAddYears(s, n) { return scAddMonths(s, n * 12); }
+function scToday() {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: SC.reg?.timezone || "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  } catch (_) { return localDateInput(new Date()); }
+}
+function scDate(s, options = { day: "2-digit", month: "2-digit", year: "numeric" }) {
+  return new Intl.DateTimeFormat("de-DE", { ...options, timeZone: "UTC" }).format(scD(s));
+}
+function scShort(s) { return scDate(s, { day: "2-digit", month: "2-digit" }); }
+function scSpan(r) { return r.from === r.to ? scDate(r.from, { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" }) : `${scShort(r.from)} – ${scDate(r.to)}`; }
+
+function scRange(period = SC.period) {
+  const today = scToday();
+  const monday = scAdd(today, -scDow(today));
+  let from = today, to = today, kind = "rolling";
+  switch (period) {
+    case "today": kind = "day"; break;
+    case "yesterday": from = to = scAdd(today, -1); kind = "day"; break;
+    case "week": from = monday; kind = "week"; break;
+    case "lastweek": from = scAdd(monday, -7); to = scAdd(monday, -1); kind = "week"; break;
+    case "month": from = scMonthStart(today); kind = "month"; break;
+    case "lastmonth": to = scAdd(scMonthStart(today), -1); from = scMonthStart(to); kind = "month"; break;
+    case "year": from = `${today.slice(0, 4)}-01-01`; kind = "year"; break;
+    case "lastyear": { const y = Number(today.slice(0, 4)) - 1; from = `${y}-01-01`; to = `${y}-12-31`; kind = "year"; break; }
+    case "custom": {
+      from = SC.from || scAdd(today, -6); to = SC.to || today;
+      if (to < from) [from, to] = [to, from];
+      if (scDays(from, to) > SC_MAX_DAYS) from = scAdd(to, -(SC_MAX_DAYS - 1));
+      break;
+    }
+    default: { const n = Number(period) || 7; from = scAdd(today, -(n - 1)); }
+  }
+  return { from, to, days: scDays(from, to), today, kind };
+}
+
+// Vergleichszeitraum; bei Kalenderzeiträumen bis zum gleichen Tag ausgerichtet
+function scCompareRange(range, mode = SC.compare) {
+  if (mode === "week") return { from: scAdd(range.from, -7), to: scAdd(range.to, -7), label: "Vorwoche" };
+  if (mode === "year") return { from: scAddYears(range.from, -1), to: scAddYears(range.to, -1), label: "Vorjahr" };
+  if (mode === "weekday") return { from: scAdd(range.from, -28), to: scAdd(range.to, -7), weekday: true, label: "Ø gleicher Wochentag" };
+  if (mode !== "previous") return null;
+  if (range.kind === "month") {
+    const from = scAddMonths(range.from, -1);
+    const full = range.to === scAdd(scAddMonths(range.from, 1), -1);
+    return { from, to: full ? scAdd(range.from, -1) : scAddMonths(range.to, -1), label: "Vormonat" };
+  }
+  if (range.kind === "year") return { from: scAddYears(range.from, -1), to: scAddYears(range.to, -1), label: "Vorjahr" };
+  if (range.kind === "week") return { from: scAdd(range.from, -7), to: scAdd(range.to, -7), label: "Vorwoche" };
+  return { from: scAdd(range.from, -range.days), to: scAdd(range.from, -1), label: range.days === 1 ? "Vortag" : "Vorheriger Zeitraum" };
+}
+
+/* ---------- Werte und Formate ---------- */
+function scMetric(key) { return SC.reg?.metrics.find((m) => m.key === key) || null; }
+function scDim(key) { return SC.reg?.dimensions.find((d) => d.key === key) || null; }
+function scValue(metric, pair) {
+  if (!metric) return null;
+  const n = Number(pair?.[0] || 0), d = Number(pair?.[1] || 0);
+  if (metric.aggregation === "sum" || metric.aggregation === "distinct") return pair ? n : 0;
+  if (!d) return null;
+  return metric.aggregation === "percent" ? n / d * 100 : n / d;
+}
+function scNumber(value, digits = 0) {
+  return new Intl.NumberFormat("de-DE", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+}
+function scMoney(value, compact = false) {
+  try {
+    return new Intl.NumberFormat("de-DE", {
+      style: "currency", currency: SC.reg?.currency || "EUR",
+      notation: compact && Math.abs(value) >= 10000 ? "compact" : "standard",
+      maximumFractionDigits: compact ? (Math.abs(value) >= 10000 ? 1 : 0) : 2, minimumFractionDigits: compact ? 0 : 2
+    }).format(value);
+  } catch (_) { return formatCurrency(value); }
+}
+function scFmt(metric, value, compact = false) {
+  if (value == null || !Number.isFinite(value)) return "–";
+  switch (metric?.unit) {
+    case "money": return scMoney(value, compact);
+    case "percent": return `${scNumber(value, Math.abs(value) < 10 && !compact ? 1 : 0)} %`;
+    case "minutes": return `${scNumber(value, value < 10 ? 1 : 0)} min`;
+    case "rating": return scNumber(value, 1);
+    case "hours": return `${scNumber(value, value < 100 ? 1 : 0)} h`;
+    case "number": return scNumber(value, 1);
+    default:
+      if (compact && Math.abs(value) >= 10000) return new Intl.NumberFormat("de-DE", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+      return scNumber(Math.round(value));
+  }
+}
+function scFmtUnit(unit, value) { return scFmt({ unit }, value); }
+// Differenz: bei Raten in Prozentpunkten, sonst absolut und in Prozent
+function scDelta(metric, cur, cmp, label) {
+  if (cmp == null || cur == null) return { text: label ? `${label}: keine Daten` : "", tone: "", icon: "" };
+  let diff = cur - cmp;
+  if (metric.unit !== "percent" && scFmt(metric, Math.abs(diff)) === scFmt(metric, 0)) diff = 0;
+  if (metric.unit === "percent" && Math.abs(diff) < 0.05) diff = 0;
+  const good = metric.direction === "neutral" ? "" : (diff === 0 ? "" : ((diff > 0) === (metric.direction === "up") ? "good" : "bad"));
+  const sign = diff > 0 ? "+" : diff < 0 ? "−" : "±";
+  const icon = diff > 0 ? "arrowUp" : diff < 0 ? "arrowDown" : "";
+  if (metric.unit === "percent") {
+    return { text: `${sign}${scNumber(Math.abs(diff), 1)} Pp.${label ? ` zu ${label}` : ""}`, tone: good, icon, diff, pp: true };
+  }
+  const abs = scFmt(metric, Math.abs(diff));
+  if (!cmp) return { text: `${sign}${abs}${label ? ` zu ${label}` : ""}`, tone: good, icon, diff };
+  const pct = diff / Math.abs(cmp) * 100;
+  return { text: `${sign}${abs} · ${sign}${scNumber(Math.abs(pct), Math.abs(pct) < 10 ? 1 : 0)} %${label ? ` zu ${label}` : ""}`, tone: good, icon, diff, pct };
+}
+function scDeltaHTML(delta) {
+  if (!delta?.text) return "";
+  return `<small class="sc-delta ${delta.tone}">${delta.icon ? bzIcon(delta.icon) : ""}<span>${escapeHTML(delta.text)}</span></small>`;
+}
+
+/* ---------- Ziele ---------- */
+function scGoal(key) { return SC.reg?.goals?.find((g) => g.metric === key) || null; }
+const SC_GOAL_PERIODS = { day: "pro Tag", week: "pro Woche", month: "pro Monat" };
+// Zielwert für einen Zeitraum: Summen anteilig nach Tagen (bis heute), Raten und Durchschnitte unverändert
+function scGoalTarget(metric, range) {
+  const goal = scGoal(metric.key);
+  if (!goal) return null;
+  const target = Number(goal.target);
+  if (!["sum", "distinct"].includes(metric.aggregation)) return target;
+  const end = range.to > range.today ? range.today : range.to;
+  if (end < range.from) return 0;
+  let factor = 0;
+  for (let d = range.from; d <= end; d = scAdd(d, 1)) {
+    factor += goal.period === "day" ? 1 : goal.period === "week" ? 1 / 7 : 1 / scMonthDays(d);
+  }
+  return target * factor;
+}
+function scGoalBar(metric, value, target) {
+  if (target == null || value == null) return "";
+  if (metric.direction === "down") {
+    // Obergrenze, z. B. No-Show-Quote: eingehalten oder überschritten
+    const kept = value <= target;
+    const width = kept ? 100 : Math.max(2, Math.round(target / value * 100));
+    return `<span class="sc-goal ${kept ? "reached" : ""}"><i style="width:${width}%"></i><em>${kept ? bzIcon("check") : ""}Ziel höchstens ${escapeHTML(scFmt(metric, target, true))} · ${kept ? "eingehalten" : "überschritten"}</em></span>`;
+  }
+  const ratio = target > 0 ? value / target : (value > 0 ? 1 : 0);
+  const reached = ratio >= 1;
+  const width = Math.max(2, Math.min(100, Math.round(ratio * 100)));
+  return `<span class="sc-goal ${reached ? "reached" : ""}"><i style="width:${width}%"></i><em>${reached ? bzIcon("check") : ""}Ziel ${escapeHTML(scFmt(metric, target, true))} · ${scNumber(Math.round(ratio * 100))} %</em></span>`;
+}
+
+/* ---------- Daten laden ---------- */
+function scMissingFunction(error) {
+  return /Could not find the function|PGRST202|schema cache/i.test(String(error?.message || ""));
+}
+function scErrorText(error) {
+  const message = String(error?.message || "");
+  if (/not_authorized/.test(message)) return "Für diese Auswertung fehlt die Berechtigung.";
+  if (/invalid_range/.test(message)) return "Der Zeitraum ist zu lang. Bitte einen kürzeren Zeitraum wählen.";
+  return "Die Auswertung konnte nicht geladen werden. Bitte versuche es erneut.";
+}
+function scSchedule() {
+  if (SC.renderQueued) return;
+  SC.renderQueued = true;
+  setTimeout(() => {
+    SC.renderQueued = false;
+    if (app.route === "analytics" && app.workspace) renderAnalytics();
+  }, 30);
+}
+// Liefert {data} oder {error}; während des Ladens den letzten Stand (falls vorhanden), sonst null
+function scNeed(kind, params) {
+  const key = `${kind}:${JSON.stringify(params)}`;
+  const hit = SC.cache.get(key);
+  if (hit && !hit.pending) return hit;
+  if (!hit) {
+    const entry = { pending: true };
+    SC.cache.set(key, entry);
+    rpc(kind, { p_restaurant_id: app.workspace.restaurantId, ...params })
+      .then((data) => { entry.data = data; })
+      .catch((error) => { entry.error = error; if (scMissingFunction(error)) SC.unavailable = true; })
+      .finally(() => { entry.pending = false; scSchedule(); });
+  }
+  const old = SC.stale.get(key);
+  return old && !old.pending && old.data !== undefined ? old : null;
+}
+function scClearCache(keepStale = true) {
+  SC.stale = keepStale ? SC.cache : new Map();
+  SC.cache = new Map();
+}
+async function scFetch(kind, params) {
+  const key = `${kind}:${JSON.stringify(params)}`;
+  const hit = SC.cache.get(key);
+  if (hit && !hit.pending && hit.data !== undefined) return hit.data;
+  const data = await rpc(kind, { p_restaurant_id: app.workspace.restaurantId, ...params });
+  SC.cache.set(key, { pending: false, data });
+  return data;
+}
+function scFilterFor(tab) {
+  if (!SC.reg || tab === "overview" || tab === "funnel") return {};
+  const sources = new Set(SC.reg.metrics.filter((m) => m.category === tab).map((m) => m.source));
+  const out = {};
+  (SC.reg.filters || []).forEach((f) => {
+    if (SC.filters[f.key] && f.sources.some((s) => sources.has(s)) && f.options.some((o) => o.value === SC.filters[f.key])) out[f.key] = SC.filters[f.key];
+  });
+  return out;
+}
+function scSeries(range, filter) {
+  return scNeed("stats_series", { p_from: range.from, p_to: range.to, p_metrics: null, p_filter: filter || {} });
+}
+// Hauptzeitraum und Vergleich: {cur, cmp, ready, error}
+function scData(range, cmpRange, filter) {
+  const cur = scSeries(range, filter);
+  const cmp = cmpRange ? scSeries(cmpRange, filter) : { data: null };
+  const error = cur?.error || cmp?.error;
+  return { cur: cur?.data, cmp: cmp?.data, ready: Boolean(cur && cmp) && !error, error };
+}
+function scDayMap(series) {
+  const map = new Map();
+  (series?.days || []).forEach((day) => map.set(day.d, day.m || {}));
+  return map;
+}
+// Tageswerte einer Kennzahl im Zeitraum, Vergleichswerte nach Position ausgerichtet
+function scPoints(metric, range, cmpRange, data, mode = SC.compare) {
+  const goal = !cmpRange && mode === "goal" ? scGoal(metric.key) : null;
+  const curMap = scDayMap(data.cur);
+  const cmpMap = scDayMap(data.cmp);
+  const points = [];
+  for (let i = 0; i < range.days; i += 1) {
+    const d = scAdd(range.from, i);
+    const point = { d, v: scValue(metric, curMap.get(d)?.[metric.key]) };
+    if (cmpRange?.weekday) {
+      const pairs = [1, 2, 3, 4].map((k) => cmpMap.get(scAdd(d, -7 * k))?.[metric.key]).filter(Boolean);
+      const sum = pairs.reduce((acc, p) => [acc[0] + Number(p[0]), acc[1] + Number(p[1])], [0, 0]);
+      point.cv = scValue(metric, [sum[0] / 4, sum[1] / 4]);
+      point.cd = `Ø ${SC_WEEKDAYS[scDow(d)]}e`;
+    } else if (cmpRange) {
+      const cd = scAdd(cmpRange.from, i);
+      if (cd <= cmpRange.to) { point.cv = scValue(metric, cmpMap.get(cd)?.[metric.key]); point.cd = cd; }
+    } else if (goal) {
+      point.cv = !["sum", "distinct"].includes(metric.aggregation) ? Number(goal.target)
+        : Number(goal.target) / (goal.period === "day" ? 1 : goal.period === "week" ? 7 : scMonthDays(d));
+      point.cd = "Ziel";
+    }
+    points.push(point);
+  }
+  return points;
+}
+function scTotals(metric, range, cmpRange, data, mode = SC.compare) {
+  const cur = scValue(metric, data.cur?.totals?.[metric.key]);
+  let cmp = null;
+  if (mode === "goal") cmp = scGoalTarget(metric, range);
+  else if (cmpRange?.weekday) {
+    const map = scDayMap(data.cmp);
+    let n = 0, d = 0;
+    for (let i = 0; i < range.days; i += 1) {
+      [1, 2, 3, 4].forEach((k) => {
+        const pair = map.get(scAdd(scAdd(range.from, i), -7 * k))?.[metric.key];
+        if (pair) { n += Number(pair[0]); d += Number(pair[1]); }
+      });
+    }
+    cmp = scValue(metric, [n / 4, d / 4]);
+  } else if (cmpRange) cmp = scValue(metric, data.cmp?.totals?.[metric.key]);
+  return { cur, cmp };
+}
+function scCompareLabel(cmpRange, mode = SC.compare) {
+  if (mode === "goal") return "Ziel";
+  if (!cmpRange) return "";
+  return cmpRange.label || "Vergleich";
+}
+
+/* ---------- Diagramme ---------- */
+// Breite eines Diagramms in einer Karte; Umbrüche wie im CSS (Container .sc)
+const SC_GAP = 14;
+function scGridWidth() {
+  const sc = document.querySelector("#view .sc");
+  if (sc?.clientWidth) return sc.clientWidth;
+  const view = $("view");
+  if (!view) return 1100;
+  const style = getComputedStyle(view);
+  return view.clientWidth - parseFloat(style.paddingLeft || 0) - parseFloat(style.paddingRight || 0);
+}
+function scEffectiveSpan(span, width = scGridWidth()) {
+  if (width < 700) return 12;
+  if (width < 1000) return span >= 12 ? 12 : 6;
+  return span;
+}
+function scChartWidth(span = 12) {
+  const width = scGridWidth();
+  const cols = scEffectiveSpan(span, width);
+  const col = (width - 11 * SC_GAP) / 12;
+  return Math.max(260, Math.floor(col * cols + SC_GAP * (cols - 1) - 38));
+}
+function scNiceTicks(min, max, count = 4) {
+  if (max === min) max = min + 1;
+  const raw = (max - min) / count;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((f) => f * pow).find((s) => s >= raw) || raw;
+  const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let t = lo; t <= hi + step / 2; t += step) ticks.push(Math.round(t * 1e6) / 1e6);
+  return ticks;
+}
+// Farbe folgt dem Eintrag (nicht dem Rang): bekannte Einträge behalten ihre Farbe, neue bekommen die erste freie
+function scAssignColors(dimKey, items) {
+  const map = (SC.colorMap[dimKey] ||= {});
+  const used = new Set();
+  items.forEach((item) => {
+    if (item.k !== "Weitere" && map[item.k] && !used.has(map[item.k])) { item.color = map[item.k]; used.add(item.color); }
+  });
+  items.forEach((item) => {
+    if (item.color) return;
+    if (item.k === "Weitere") { item.color = SC_OTHER; return; }
+    item.color = SC_COLORS.find((c) => !used.has(c)) || SC_OTHER;
+    used.add(item.color);
+    map[item.k] = item.color;
+  });
+  return items;
+}
+// Linien- oder Balkendiagramm mit optionaler Vergleichslinie; jeder Punkt antippbar
+function scTimeChart(id, metric, points, { type = "line", span = 12, height = 230, labels = null, compareLabel = "", width = null, legendLabel = "" } = {}) {
+  const W = width || scChartWidth(span), H = height, L = 58, R = 12, T = 14, B = 30;
+  const values = points.flatMap((p) => [p.v, p.cv]).filter((v) => v != null && Number.isFinite(v));
+  if (!values.length || values.every((v) => v === 0)) {
+    return `<div class="sc-nodata">${bzIcon("chart")}<span>Keine Werte im Zeitraum</span></div>`;
+  }
+  const ticks = scNiceTicks(Math.min(0, ...values), Math.max(0, ...values));
+  const lo = ticks[0], hi = ticks[ticks.length - 1];
+  const n = points.length;
+  const band = (W - L - R) / n;
+  const x = (i) => type === "bar" || n === 1 ? L + band * (i + 0.5) : L + (W - L - R) * i / (n - 1);
+  const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo || 1));
+  const grid = ticks.map((t) => `<line class="sc-gl${t === 0 ? " zero" : ""}" x1="${L}" x2="${W - R}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}"/>
+    <text class="sc-axis" x="${L - 8}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end">${escapeHTML(scFmt(metric, t, true))}</text>`).join("");
+  const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - L - R) / 64))));
+  const xlabels = points.map((p, i) => (i % step && i !== n - 1) || (i === n - 1 && n > 1 && (n - 1) % step && (n - 1) % step < step / 2) ? "" :
+    `<text class="sc-axis" x="${x(i).toFixed(1)}" y="${H - 9}" text-anchor="middle">${escapeHTML(labels ? labels[i] : scShort(p.d))}</text>`).join("");
+  const path = (key) => {
+    let d = "", open = false;
+    points.forEach((p, i) => {
+      const v = p[key];
+      if (v == null || !Number.isFinite(v)) { open = false; return; }
+      d += `${open ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; open = true;
+    });
+    return d;
+  };
+  const hasCmp = points.some((p) => p.cv != null);
+  let marks = "";
+  if (type === "bar") {
+    const bw = Math.max(2, Math.min(24, band - 4));
+    marks = points.map((p, i) => {
+      if (p.v == null || !p.v) return "";
+      const y0 = y(0), y1 = y(p.v), top = Math.min(y0, y1), h = Math.max(1, Math.abs(y1 - y0));
+      const r = Math.min(4, bw / 2, h);
+      const up = p.v >= 0;
+      const xx = x(i) - bw / 2;
+      const d = up
+        ? `M${xx} ${top + h}V${top + r}Q${xx} ${top} ${xx + r} ${top}H${xx + bw - r}Q${xx + bw} ${top} ${xx + bw} ${top + r}V${top + h}Z`
+        : `M${xx} ${top}V${top + h - r}Q${xx} ${top + h} ${xx + r} ${top + h}H${xx + bw - r}Q${xx + bw} ${top + h} ${xx + bw} ${top + h - r}V${top}Z`;
+      return `<path class="sc-bar${p.v < 0 ? " neg" : ""}" data-i="${i}" d="${d}"/>`;
+    }).join("");
+    if (hasCmp) marks += `<path class="sc-cmp" d="${path("cv")}"/>`;
+  } else {
+    if (hasCmp) marks += `<path class="sc-cmp" d="${path("cv")}"/>`;
+    marks += `<path class="sc-line" d="${path("v")}"/>`;
+    const spacing = (W - L - R) / Math.max(1, n - 1);
+    if (spacing >= 12) marks += points.map((p, i) => p.v == null ? "" : `<circle class="sc-dot" data-i="${i}" cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${spacing >= 24 ? 4 : 3}"/>`).join("");
+  }
+  const hits = points.map((p, i) => {
+    const left = type === "bar" || n === 1 ? L + band * i : Math.max(L, x(i) - (W - L - R) / Math.max(1, n - 1) / 2);
+    const width = type === "bar" || n === 1 ? band : (W - L - R) / Math.max(1, n - 1);
+    const label = `${labels ? labels[i] : scDate(p.d)}: ${scFmt(metric, p.v)}${p.cv != null ? `, ${compareLabel || "Vergleich"} ${scFmt(metric, p.cv)}` : ""}`;
+    return `<rect class="sc-hit" data-sc-chart="${id}" data-i="${i}" x="${Math.max(0, left).toFixed(1)}" y="${T}" width="${Math.max(4, Math.min(width, W - R - left)).toFixed(1)}" height="${H - T - B}" tabindex="0" role="button" aria-label="${escapeHTML(label)}"/>`;
+  }).join("");
+  SC.charts[id] = { kind: "time", metric: metric.key, points, labels, compareLabel, dayLink: !labels && n > 1 };
+  const legend = hasCmp ? `<div class="sc-chart-legend"><span><i class="lg cur${type === "bar" ? " bar" : ""}"></i>${escapeHTML(legendLabel || "Gewählter Zeitraum")}</span><span><i class="lg prev"></i>${escapeHTML(compareLabel || "Vergleich")}</span></div>` : "";
+  return `<div class="sc-chart" data-sc-chart-box="${id}">
+    <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${escapeHTML(metric.title)} im Zeitraum">${grid}${xlabels}${marks}
+      <line class="sc-guide" x1="0" x2="0" y1="${T}" y2="${H - B}" style="display:none"/>${hits}</svg>
+    ${legend}<div class="sc-detail" id="sc-detail-${id}" hidden></div></div>`;
+}
+function scSpark(metric, points) {
+  const vals = points.map((p) => p.v).filter((v) => v != null && Number.isFinite(v));
+  if (vals.length < 2) return "";
+  const W = 120, H = 30, min = Math.min(...vals), max = Math.max(...vals);
+  const x = (i) => 2 + (W - 4) * i / (points.length - 1);
+  const y = (v) => H - 3 - (H - 6) * ((v - min) / ((max - min) || 1));
+  let d = "";
+  points.forEach((p, i) => { if (p.v == null || !Number.isFinite(p.v)) return; d += `${d ? "L" : "M"}${x(i).toFixed(1)} ${y(p.v).toFixed(1)}`; });
+  return `<svg class="sc-spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+function scDimItems(dim, result) {
+  const items = (result?.items || []).map((item) => ({ k: item.k, v: Number(item.v || 0), r: item.r != null ? Number(item.r) : null }));
+  const top = items.slice(0, 6);
+  const rest = items.slice(6).reduce((sum, item) => sum + item.v, 0);
+  if (rest) top.push({ k: "Weitere", v: rest, r: null });
+  return scAssignColors(dim.key, top);
+}
+function scDonut(id, dim, result, { span = 6 } = {}) {
+  const items = scDimItems(dim, result);
+  const positive = items.filter((item) => item.v > 0);
+  const total = positive.reduce((sum, item) => sum + item.v, 0);
+  if (!total) return `<div class="sc-nodata">${bzIcon("chart")}<span>Keine Werte im Zeitraum</span></div>`;
+  const size = 168, r = 64, c = 2 * Math.PI * r;
+  let offset = 0;
+  const arcs = positive.map((item) => {
+    const len = item.v / total * c;
+    const gap = positive.length > 1 ? Math.min(2, len / 2) : 0;
+    const seg = `<circle class="sc-arc" data-sc-chart="${id}" data-i="${items.indexOf(item)}" aria-label="${escapeHTML(`${item.k}: ${scFmtUnit(dim.unit, item.v)} (${scNumber(item.v / total * 100)} %)`)}" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${item.color}" stroke-width="24"
+      stroke-dasharray="${Math.max(0.5, len - gap).toFixed(2)} ${(c - Math.max(0.5, len - gap)).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>`;
+    offset += len;
+    return seg;
+  }).join("");
+  SC.charts[id] = { kind: "dim", dim: dim.key, items, total, unit: dim.unit };
+  const legend = items.map((item, i) => `<button type="button" class="sc-leg" data-sc-chart="${id}" data-i="${i}">
+      <i style="background:${item.color}"></i><span>${escapeHTML(item.k)}</span><b>${escapeHTML(scFmtUnit(dim.unit, item.v))}</b><em>${total ? scNumber(Math.max(0, item.v) / total * 100, 0) : 0} %</em></button>`).join("");
+  return `<div class="sc-donut ${span <= 4 ? "narrow" : ""}">
+    <svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="${escapeHTML(dim.title)}">${arcs}
+      <text x="${size / 2}" y="${size / 2 - 2}" text-anchor="middle" class="sc-donut-total">${escapeHTML(scFmtUnit(dim.unit, total))}</text>
+      <text x="${size / 2}" y="${size / 2 + 16}" text-anchor="middle" class="sc-axis">gesamt</text></svg>
+    <div class="sc-legend">${legend}</div></div>
+    <div class="sc-detail" id="sc-detail-${id}" hidden></div>`;
+}
+function scRanking(id, dim, result) {
+  const items = (result?.items || []).slice(0, 12).map((item) => ({ k: item.k, v: Number(item.v || 0), r: item.r != null ? Number(item.r) : null }));
+  if (!items.length || items.every((item) => !item.v)) return `<div class="sc-nodata">${bzIcon("chart")}<span>Keine Werte im Zeitraum</span></div>`;
+  const max = Math.max(...items.map((item) => item.v), 1);
+  const total = Number(result?.total || 0);
+  SC.charts[id] = { kind: "dim", dim: dim.key, items, total, unit: dim.unit };
+  return `<ol class="sc-rank">${items.map((item, i) => `<li><button type="button" data-sc-chart="${id}" data-i="${i}">
+      <span class="n">${i + 1}</span><span class="k">${escapeHTML(item.k)}</span>
+      <span class="bar"><i style="width:${Math.max(2, Math.round(Math.max(0, item.v) / max * 100))}%"></i></span>
+      <b>${escapeHTML(scFmtUnit(dim.unit, item.v))}</b>${item.r != null && dim.key === "products" ? `<em>${escapeHTML(scMoney(item.r))}</em>` : ""}</button></li>`).join("")}</ol>
+    <div class="sc-detail" id="sc-detail-${id}" hidden></div>`;
+}
+function scStacked(id, dim, result, range, { span = 12 } = {}) {
+  const items = scDimItems(dim, result);
+  const keys = items.map((item) => item.k);
+  const byDay = new Map();
+  (result?.days || []).forEach((row) => {
+    if (!byDay.has(row.d)) byDay.set(row.d, {});
+    byDay.get(row.d)[row.k] = Number(row.v || 0);
+  });
+  const days = [];
+  for (let i = 0; i < range.days; i += 1) days.push(scAdd(range.from, i));
+  const totals = days.map((d) => keys.reduce((sum, k) => sum + Math.max(0, byDay.get(d)?.[k] || 0), 0));
+  const maxTotal = Math.max(...totals, 0);
+  if (!maxTotal) return `<div class="sc-nodata">${bzIcon("chart")}<span>Keine Werte im Zeitraum</span></div>`;
+  const W = scChartWidth(span), H = 230, L = 58, R = 12, T = 14, B = 30;
+  const ticks = scNiceTicks(0, maxTotal);
+  const hi = ticks[ticks.length - 1];
+  const band = (W - L - R) / days.length;
+  const bw = Math.max(2, Math.min(24, band - 4));
+  const y = (v) => T + (H - T - B) * (1 - v / (hi || 1));
+  const grid = ticks.map((t) => `<line class="sc-gl${t === 0 ? " zero" : ""}" x1="${L}" x2="${W - R}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}"/>
+    <text class="sc-axis" x="${L - 8}" y="${(y(t) + 4).toFixed(1)}" text-anchor="end">${escapeHTML(scFmt({ unit: dim.unit }, t, true))}</text>`).join("");
+  const bars = days.map((d, i) => {
+    let acc = 0;
+    const segs = keys.map((k, ki) => {
+      const v = Math.max(0, byDay.get(d)?.[k] || 0);
+      if (!v) return "";
+      const y1 = y(acc + v), y0 = y(acc);
+      acc += v;
+      const h = Math.max(1, y0 - y1 - (acc < totals[i] ? 0 : 0));
+      return `<rect x="${(L + band * i + (band - bw) / 2).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0.5, h - 1).toFixed(1)}" rx="${ki === keys.length - 1 || acc >= totals[i] ? Math.min(3, bw / 3) : 0}" fill="${items[ki].color}"/>`;
+    }).join("");
+    return segs;
+  }).join("");
+  const step = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor((W - L - R) / 64))));
+  const xlabels = days.map((d, i) => i % step ? "" : `<text class="sc-axis" x="${(L + band * (i + 0.5)).toFixed(1)}" y="${H - 9}" text-anchor="middle">${scShort(d)}</text>`).join("");
+  const hits = days.map((d, i) => `<rect class="sc-hit" data-sc-chart="${id}" data-i="${i}" x="${(L + band * i).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${H - T - B}" tabindex="0" role="button" aria-label="${escapeHTML(`${scDate(d)}: ${scFmtUnit(dim.unit, totals[i])}`)}"/>`).join("");
+  SC.charts[id] = { kind: "stack", dim: dim.key, unit: dim.unit, days, keys, byDay, totals, items };
+  const legend = items.map((item) => `<span><i style="background:${item.color}"></i>${escapeHTML(item.k)}</span>`).join("");
+  return `<div class="sc-chart" data-sc-chart-box="${id}"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${escapeHTML(dim.title)} je Tag">${grid}${xlabels}${bars}
+      <line class="sc-guide" x1="0" x2="0" y1="${T}" y2="${H - B}" style="display:none"/>${hits}</svg>
+    <div class="sc-stack-legend">${legend}</div><div class="sc-detail" id="sc-detail-${id}" hidden></div></div>`;
+}
+function scHeatmap(id, metric, result) {
+  const cells = result?.cells || [];
+  if (!cells.length) return `<div class="sc-nodata">${bzIcon("chart")}<span>Keine Werte im Zeitraum</span></div>`;
+  const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
+  cells.forEach((cell) => { grid[cell.w - 1][cell.h] = Number(cell.v || 0); });
+  const active = cells.filter((cell) => Number(cell.v) > 0).map((cell) => cell.h);
+  const first = Math.min(...active, 10), last = Math.max(...active, 22);
+  const hours = [];
+  for (let h = first; h <= last; h += 1) hours.push(h);
+  const max = Math.max(...cells.map((cell) => Number(cell.v || 0)), 0) || 1;
+  const head = `<span></span>${hours.map((h) => `<span class="h">${h % 2 === 0 || hours.length <= 12 ? h : ""}</span>`).join("")}`;
+  const rows = grid.map((row, w) => `<span class="wd">${SC_WD[w]}</span>${hours.map((h) => {
+    const v = row[h];
+    const a = v > 0 ? 0.12 + 0.88 * (v / max) : 0;
+    return `<button type="button" class="sc-cell${a > 0.55 ? " dark" : ""}" style="--a:${a.toFixed(3)}" data-sc-chart="${id}" data-i="${w * 24 + h}"
+      aria-label="${escapeHTML(`${SC_WEEKDAYS[w]}, ${h}–${h + 1} Uhr: ${scFmt(metric, v)}`)}"></button>`;
+  }).join("")}`).join("");
+  SC.charts[id] = { kind: "heat", metric: metric.key, grid, weekdays: result.weekdays || {} };
+  return `<div class="sc-heat" style="--cols:${hours.length}">${head}${rows}</div>
+    <div class="sc-heat-scale"><span>wenig</span><i></i><span>viel</span><small>Summe im Zeitraum je Wochentag und Stunde (Restaurantzeit)</small></div>
+    <div class="sc-detail" id="sc-detail-${id}" hidden></div>`;
+}
+
+/* ---------- Detail beim Antippen ---------- */
+function scDetailHTML(id, index) {
+  const chart = SC.charts[id];
+  if (!chart) return "";
+  if (chart.kind === "time") {
+    const metric = scMetric(chart.metric);
+    const p = chart.points[index];
+    if (!metric || !p) return "";
+    const label = chart.labels ? chart.labels[index] : scDate(p.d, { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+    const delta = p.cv != null ? scDelta(metric, p.v, p.cv, "") : null;
+    const cmpDate = p.cd && /^\d{4}/.test(p.cd) ? scDate(p.cd, { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" }) : (p.cd || chart.compareLabel);
+    return `<div class="sc-detail-head"><b>${escapeHTML(label)}</b><button type="button" class="sc-x" data-sc="detail-close" aria-label="Schließen">${bzIcon("close")}</button></div>
+      <div class="sc-detail-grid"><span>${escapeHTML(metric.title)}</span><strong>${escapeHTML(scFmt(metric, p.v))}</strong>
+      ${p.cv != null ? `<span>${escapeHTML(cmpDate || "Vergleich")}</span><strong>${escapeHTML(scFmt(metric, p.cv))}</strong>
+      <span>Unterschied</span>${scDeltaHTML(delta)}` : ""}</div>
+      ${chart.dayLink && !id.startsWith("rep-") ? `<button type="button" class="secondary sc-small" data-sc="day" data-d="${p.d}">${bzIcon("calendarDay")}Diesen Tag ansehen</button>` : ""}`;
+  }
+  if (chart.kind === "dim") {
+    const item = chart.items[index];
+    if (!item) return "";
+    const share = chart.total ? Math.max(0, item.v) / chart.total * 100 : 0;
+    return `<div class="sc-detail-head"><b>${escapeHTML(item.k)}</b><button type="button" class="sc-x" data-sc="detail-close" aria-label="Schließen">${bzIcon("close")}</button></div>
+      <div class="sc-detail-grid"><span>Wert</span><strong>${escapeHTML(scFmtUnit(chart.unit, item.v))}</strong>
+      <span>Anteil</span><strong>${scNumber(share, 1)} %</strong>
+      ${item.r != null && chart.unit !== "money" ? `<span>Umsatz</span><strong>${escapeHTML(scMoney(item.r))}</strong>` : ""}</div>`;
+  }
+  if (chart.kind === "stack") {
+    const d = chart.days[index];
+    if (!d) return "";
+    const rows = chart.keys.map((k, i) => ({ k, v: chart.byDay.get(d)?.[k] || 0, color: chart.items[i].color })).filter((row) => row.v);
+    return `<div class="sc-detail-head"><b>${escapeHTML(scDate(d, { weekday: "long", day: "2-digit", month: "long", year: "numeric" }))}</b><button type="button" class="sc-x" data-sc="detail-close" aria-label="Schließen">${bzIcon("close")}</button></div>
+      <div class="sc-detail-grid">${rows.map((row) => `<span><i class="sc-sw" style="background:${row.color}"></i>${escapeHTML(row.k)}</span><strong>${escapeHTML(scFmtUnit(chart.unit, row.v))}</strong>`).join("")}
+      <span>Gesamt</span><strong>${escapeHTML(scFmtUnit(chart.unit, chart.totals[index]))}</strong></div>`;
+  }
+  if (chart.kind === "heat") {
+    const metric = scMetric(chart.metric);
+    const w = Math.floor(index / 24), h = index % 24;
+    const v = chart.grid[w]?.[h] || 0;
+    const count = Number(chart.weekdays[String(w + 1)] || 0);
+    return `<div class="sc-detail-head"><b>${SC_WEEKDAYS[w]}, ${h}–${h + 1} Uhr</b><button type="button" class="sc-x" data-sc="detail-close" aria-label="Schließen">${bzIcon("close")}</button></div>
+      <div class="sc-detail-grid"><span>Im Zeitraum</span><strong>${escapeHTML(scFmt(metric, v))}</strong>
+      ${count ? `<span>Ø je ${SC_WEEKDAYS[w]} (${count}×)</span><strong>${escapeHTML(scFmt(metric, v / count))}</strong>` : ""}</div>`;
+  }
+  return "";
+}
+function scShowDetail(id, index) {
+  const box = document.getElementById(`sc-detail-${id}`);
+  if (!box) return;
+  const html = scDetailHTML(id, index);
+  if (!html) return;
+  SC.detail = { id, index };
+  document.querySelectorAll(`[data-sc-chart="${id}"].sel`).forEach((el) => el.classList.remove("sel"));
+  document.querySelectorAll(`[data-sc-chart="${id}"][data-i="${index}"]`).forEach((el) => el.classList.add("sel"));
+  const host = document.querySelector(`[data-sc-chart-box="${id}"]`);
+  host?.querySelectorAll(".sc-dot.sel, .sc-bar.sel").forEach((el) => el.classList.remove("sel"));
+  host?.querySelectorAll(`.sc-dot[data-i="${index}"], .sc-bar[data-i="${index}"]`).forEach((el) => el.classList.add("sel"));
+  box.innerHTML = html;
+  box.hidden = false;
+}
+
+/* ---------- Hinweise (regelbasiert) ---------- */
+function scHintRange() {
+  const today = scToday();
+  return { from: [scAdd(today, -14), scMonthStart(today), scAdd(today, -scDow(today))].sort()[0], to: today };
+}
+function scHints() {
+  if (!SC.reg) return null;
+  const today = scToday();
+  const series = scSeries(scHintRange(), {});
+  if (!series) return null;
+  if (series.error) return [];
+  const map = scDayMap(series.data);
+  const sumRange = (key, a, b) => {
+    let n = 0, d = 0;
+    for (let day = a; day <= b; day = scAdd(day, 1)) {
+      const pair = map.get(day)?.[key];
+      if (pair) { n += Number(pair[0]); d += Number(pair[1]); }
+    }
+    return [n, d];
+  };
+  const hints = [];
+  const last = [scAdd(today, -7), scAdd(today, -1)], prev = [scAdd(today, -14), scAdd(today, -8)];
+  SC.reg.metrics.forEach((metric) => {
+    if (metric.direction === "neutral") return;
+    const a = sumRange(metric.key, ...last), b = sumRange(metric.key, ...prev);
+    const cur = scValue(metric, a), before = scValue(metric, b);
+    if (cur == null || before == null) return;
+    const good = (diff) => (diff > 0) === (metric.direction === "up");
+    if (metric.unit === "percent") {
+      if (a[1] < 10 || b[1] < 10) return;
+      const pp = cur - before;
+      if (Math.abs(pp) < 3) return;
+      hints.push({ weight: Math.abs(pp) * 3, tone: good(pp) ? "good" : "bad", icon: pp > 0 ? "arrowUp" : "arrowDown",
+        title: `${metric.title} ${pp > 0 ? "+" : "−"}${scNumber(Math.abs(pp), 1)} Prozentpunkte zur Vorwoche`,
+        text: `Letzte 7 Tage ${scFmt(metric, cur)}, die 7 Tage davor ${scFmt(metric, before)}.`, metric: metric.key });
+      return;
+    }
+    const minimum = metric.unit === "money" ? 100 : metric.unit === "hours" ? 5 : ["sum", "distinct"].includes(metric.aggregation) ? 5 : 0;
+    if (["avg", "ratio"].includes(metric.aggregation) ? b[1] < 5 : before < minimum) return;
+    const pct = (cur - before) / Math.abs(before) * 100;
+    if (Math.abs(pct) < 10) return;
+    hints.push({ weight: Math.min(100, Math.abs(pct)), tone: good(pct) ? "good" : "bad", icon: pct > 0 ? "arrowUp" : "arrowDown",
+      title: `${metric.title} ${scNumber(Math.abs(pct), 0)} % ${pct > 0 ? "über" : "unter"} Vorwoche`,
+      text: `Letzte 7 Tage ${scFmt(metric, cur)}, die 7 Tage davor ${scFmt(metric, before)}.`, metric: metric.key });
+  });
+  // Ziele: nur volle Tage (bis gestern), Summen anteilig im laufenden Zeitraum
+  const yesterday = scAdd(today, -1);
+  (SC.reg.goals || []).forEach((goal) => {
+    const metric = scMetric(goal.metric);
+    if (!metric) return;
+    const start = goal.period === "day" ? yesterday : goal.period === "week" ? scAdd(yesterday, -scDow(yesterday)) : scMonthStart(yesterday);
+    const complete = goal.period === "day" || (goal.period === "week" ? scDow(yesterday) === 6 : scAdd(yesterday, 1) === scMonthStart(scAdd(yesterday, 1)));
+    const range = { from: start, to: yesterday, today: yesterday };
+    const pair = sumRange(metric.key, start, yesterday);
+    const value = scValue(metric, pair);
+    const target = scGoalTarget(metric, range);
+    if (value == null || target == null) return;
+    if (!["sum", "distinct"].includes(metric.aggregation) && pair[1] < (metric.unit === "rating" ? 1 : 5)) return;
+    const label = goal.period === "day" ? "Tagesziel gestern" : goal.period === "week" ? (complete ? "Wochenziel letzte Woche" : "Wochenziel") : (complete ? "Monatsziel letzter Monat" : "Monatsziel");
+    const down = metric.direction === "down";
+    const reached = down ? value <= target : value >= target;
+    const ratio = target ? value / target : 1;
+    const partial = !complete && ["sum", "distinct"].includes(metric.aggregation) ? " (anteilig bis gestern)" : "";
+    const text = `${scFmt(metric, value)} bei einem Ziel von ${down ? "höchstens " : ""}${scFmt(metric, target)}${partial}.`;
+    if (reached) {
+      hints.push({ weight: 60, tone: "good", icon: "check", title: `${metric.title}: ${label} ${complete ? "erreicht" : "im Plan"}`, text, metric: metric.key });
+    } else if (down ? ratio > 1.1 : ratio < 0.9) {
+      const gap = Math.abs(1 - ratio) * 100;
+      hints.push({ weight: 70 + Math.min(30, gap / 4), tone: "bad", icon: "target",
+        title: `${metric.title} ${scNumber(Math.min(gap, 999), 0)} % ${down ? "über" : "unter"} dem ${label}`, text, metric: metric.key });
+    } else {
+      hints.push({ weight: 30, tone: "neutral", icon: "target", title: `${metric.title}: ${label} ${complete ? "knapp verfehlt" : "knapp hinter dem Plan"}`, text, metric: metric.key });
+    }
+  });
+  const rate = (key, minD, threshold, title, text) => {
+    const metric = scMetric(key);
+    if (!metric) return;
+    const pair = sumRange(key, scAdd(today, -14), scAdd(today, -1));
+    const value = scValue(metric, pair);
+    if (value == null || pair[1] < minD) return;
+    if (metric.direction === "down" ? value >= threshold : value <= threshold) {
+      hints.push({ weight: 40, tone: "bad", icon: "bell", title: `${title} (${scFmt(metric, value)})`, text, metric: key });
+    }
+  };
+  rate("no_show_rate", 10, 10, "Hohe No-Show-Quote in den letzten 14 Tagen", "Eine Erinnerung vor dem Termin und eine Bestätigung per E-Mail machen Reservierungen verbindlicher.");
+  rate("online_cancel_rate", 10, 10, "Viele stornierte Online-Bestellungen", "Prüfe Öffnungszeiten, Lieferzonen und ob Bestellungen zügig angenommen werden.");
+  rate("site_click_rate", 100, 2, "Wenige Klicks auf Reservieren und Bestellen", "Platziere die Buttons gut sichtbar im oberen Bereich der Website.");
+  return hints.sort((a, b) => b.weight - a.weight).slice(0, 6);
+}
+function scHintsHTML(hints, limit = 6) {
+  if (hints == null) return `<div class="sc-skel"></div>`;
+  if (!hints.length) return `<div class="sc-hint neutral"><span class="ic">${bzIcon("check")}</span><span><b>Keine Auffälligkeiten</b><small>Die letzten 7 Tage liegen im Rahmen der Vorwoche. Ziele kannst du über "Ziele" festlegen.</small></span></div>`;
+  return hints.slice(0, limit).map((hint) => `<button type="button" class="sc-hint ${hint.tone}" data-sc="metric-tab" data-metric="${escapeHTML(hint.metric)}">
+    <span class="ic">${bzIcon(hint.icon)}</span><span><b>${escapeHTML(hint.title)}</b><small>${escapeHTML(hint.text)}</small></span>${bzIcon("chev", "chev")}</button>`).join("");
+}
+
+/* ---------- Oberfläche ---------- */
+function scResetForRestaurant() {
+  const rid = app.workspace?.restaurantId;
+  if (SC.rid === rid) return;
+  Object.assign(SC, { rid, stamp: app.updatedAt, reg: null, regError: null, regLoading: false, unavailable: false, dashboards: null, dashId: null, editing: null, detail: {}, charts: {} });
+  scClearCache(false);
+  try {
+    const saved = JSON.parse(localStorage.getItem(`haviko.web.statcenter.${rid}`) || "null");
+    if (saved) {
+      if (SC_PERIODS.some(([v]) => v === saved.period)) SC.period = saved.period;
+      if (SC_COMPARE.some(([v]) => v === saved.compare)) SC.compare = saved.compare;
+      if (typeof saved.tab === "string") SC.tab = saved.tab;
+      if (typeof saved.dashId === "string") SC.dashId = saved.dashId;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(saved.from || "")) SC.from = saved.from;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(saved.to || "")) SC.to = saved.to;
+    }
+  } catch (_) {}
+}
+function scRemember() {
+  try {
+    localStorage.setItem(`haviko.web.statcenter.${SC.rid}`, JSON.stringify({ period: SC.period, compare: SC.compare, tab: SC.tab, dashId: SC.dashId, from: SC.from, to: SC.to }));
+  } catch (_) {}
+}
+function scLoadRegistry() {
+  if (SC.regLoading) return;
+  SC.regLoading = true;
+  rpc("stats_registry", { p_restaurant_id: app.workspace.restaurantId })
+    .then((reg) => { SC.reg = reg; SC.regError = null; })
+    .catch((error) => { if (scMissingFunction(error)) SC.unavailable = true; else if (!SC.reg) SC.regError = error; })
+    .finally(() => { SC.regLoading = false; scSchedule(); });
+}
+function scLoadDashboards() {
+  if (SC.dashLoading || SC.dashboards) return;
+  SC.dashLoading = true;
+  rpc("stats_dashboards", { p_restaurant_id: app.workspace.restaurantId })
+    .then((list) => { SC.dashboards = Array.isArray(list) ? list : []; })
+    .catch(() => { SC.dashboards = []; })
+    .finally(() => { SC.dashLoading = false; scSchedule(); });
+}
+
+function renderAnalytics() {
+  if (!app.workspace) return;
+  scResetForRestaurant();
+  if (SC.stamp !== app.updatedAt) { SC.stamp = app.updatedAt; scClearCache(true); }
+  if (SC.unavailable) { renderAnalyticsLegacy(); return; }
+  if (!SC.reg) {
+    if (!SC.regError) scLoadRegistry();
+    $("view").innerHTML = SC.regError
+      ? `<div class="sc-error">${emptyHTML("Statistiken nicht geladen", scErrorText(SC.regError))}<button type="button" class="primary" data-sc="retry">Erneut versuchen</button></div>`
+      : `<div class="sc"><div class="sc-head"><div><h2>Statistiken</h2><p>Kennzahlen werden geladen</p></div></div><div class="sc-skel tall"></div></div>`;
+    return;
+  }
+  const cats = SC.reg.categories.map((c) => [c.key, c.title, c.icon]);
+  // Website bleibt sichtbar (mit Hinweis), auch wenn noch keine Website verbunden ist
+  if (!cats.some(([key]) => key === "website")) cats.splice(Math.max(0, cats.findIndex(([key]) => key === "bestellungen") + 1) || cats.length, 0, ["website", "Website", "globe"]);
+  const tabs = [["overview", "Übersicht", "grid"], ...cats, ["funnel", "Funnel", "funnel"]];
+  if (!tabs.some(([key]) => key === SC.tab)) SC.tab = "overview";
+  const range = scRange();
+  const cmpRange = SC.compare === "goal" ? null : scCompareRange(range);
+  const filterDefs = SC.tab === "overview" || SC.tab === "funnel" ? [] : (SC.reg.filters || []).filter((f) => {
+    const sources = new Set(SC.reg.metrics.filter((m) => m.category === SC.tab).map((m) => m.source));
+    return f.options.length > (f.key === "website" ? 1 : 0) && f.sources.some((s) => sources.has(s));
+  });
+  const generated = SC.reg.now ? new Intl.DateTimeFormat("de-DE", { timeStyle: "short", timeZone: SC.reg.timezone }).format(new Date()) : "";
+  SC.charts = {};
+  const body = SC.tab === "overview" ? scOverviewHTML(range, cmpRange)
+    : SC.tab === "funnel" ? scFunnelHTML(range, cmpRange)
+    : scCategoryHTML(SC.tab, range, cmpRange);
+  const cmpText = SC.compare === "goal" ? "Vergleich mit deinen Zielen"
+    : cmpRange?.weekday ? "Vergleich mit dem Ø der gleichen Wochentage aus den 4 Vorwochen"
+    : cmpRange ? `${scCompareLabel(cmpRange)}: ${scSpan(cmpRange)}` : "Ohne Vergleich";
+  $("view").innerHTML = `<div class="sc">
+    <div class="sc-head">
+      <div><h2>Statistiken</h2><p><span class="sc-print-name">${escapeHTML(app.workspace.restaurantName || "")} · </span>${escapeHTML(scSpan(range))} · ${escapeHTML(cmpText)} · Zeitzone ${escapeHTML(SC.reg.timezone)}${generated ? ` · Stand ${escapeHTML(generated)} Uhr` : ""}</p></div>
+      <div class="sc-actions sc-noprint">
+        <button type="button" class="secondary" data-sc="goals">${bzIcon("target")}<span>Ziele</span></button>
+        <button type="button" class="secondary" data-sc="export">${bzIcon("download")}<span>Export<span class="sc-hide-sm"> und Berichte</span></span></button>
+      </div>
+    </div>
+    <div class="sc-filters sc-noprint">
+      <label>Zeitraum<select data-sc-input="period">${SC_PERIODS.map(([v, l]) => `<option value="${v}" ${v === SC.period ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      ${SC.period === "custom" ? `<label>Von<input type="date" data-sc-input="from" value="${range.from}" max="${range.today}"></label>
+        <label>Bis<input type="date" data-sc-input="to" value="${range.to}" max="${range.today}"></label>` : ""}
+      <label>Vergleich<select data-sc-input="compare">${SC_COMPARE.map(([v, l]) => `<option value="${v}" ${v === SC.compare ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      ${filterDefs.map((f) => `<label>${escapeHTML(f.label)}<select data-sc-filter="${escapeHTML(f.key)}"><option value="">Alle</option>
+        ${f.options.map((o) => `<option value="${escapeHTML(o.value)}" ${SC.filters[f.key] === o.value ? "selected" : ""}>${escapeHTML(o.label)}</option>`).join("")}</select></label>`).join("")}
+    </div>
+    <nav class="sc-tabs sc-noprint" role="tablist" aria-label="Bereiche">${tabs.map(([key, title, icon]) => `<button type="button" role="tab" aria-selected="${key === SC.tab}" class="${key === SC.tab ? "on" : ""}" data-sc="tab" data-tab="${key}">${bzIcon(icon)}<span>${escapeHTML(title)}</span></button>`).join("")}</nav>
+    <label class="sc-tabselect sc-noprint">Bereich<select data-sc-input="tab">${tabs.map(([key, title]) => `<option value="${key}" ${key === SC.tab ? "selected" : ""}>${escapeHTML(title)}</option>`).join("")}</select></label>
+    <div class="sc-body">${body}</div>
+  </div>`;
+  if (SC.detail.id && SC.charts[SC.detail.id]) scShowDetail(SC.detail.id, SC.detail.index);
+}
+
+function scKpiTile(metric, range, cmpRange, data, { active = false, tab = null } = {}) {
+  if (!data.ready) return `<div class="sc-kpi skel"><span class="t">${escapeHTML(metric.title)}</span><strong>&nbsp;</strong><small>&nbsp;</small></div>`;
+  const { cur, cmp } = scTotals(metric, range, cmpRange, data);
+  const delta = SC.compare === "none" ? null : scDelta(metric, cur, cmp, scCompareLabel(cmpRange));
+  const target = scGoalTarget(metric, range);
+  const points = range.days > 1 ? scPoints(metric, range, null, data) : [];
+  return `<button type="button" class="sc-kpi ${active ? "on" : ""}" data-sc="${tab ? "metric" : "metric-tab"}" data-metric="${metric.key}" title="${escapeHTML(metric.description)}">
+    <span class="t">${escapeHTML(metric.title)}</span><strong>${escapeHTML(scFmt(metric, cur))}</strong>
+    ${delta ? scDeltaHTML(delta) : `<small class="sc-delta">&nbsp;</small>`}
+    ${SC.compare !== "goal" ? scGoalBar(metric, cur, target) : ""}${scSpark(metric, points)}</button>`;
+}
+
+function scCategoryHTML(tab, range, cmpRange) {
+  const metrics = SC.reg.metrics.filter((m) => m.category === tab);
+  if (!metrics.length) {
+    if (tab === "website") {
+      return `<div class="sc-empty">${bzIcon("globe")}<div><b>Noch keine HAVIKO-Website verbunden</b>
+        <p>Mit einer Website zählt HAVIKO Besucher, Seitenaufrufe und Klicks auf Reservieren, Bestellen und Anrufen, ohne Cookies.</p>
+        <a class="primary" href="https://builder.haviko.de/" target="_blank" rel="noopener">Website erstellen</a></div></div>`;
+    }
+    return `<div class="sc-empty">${bzIcon("chart")}<div><b>Für diesen Bereich liegen noch keine Kennzahlen vor</b></div></div>`;
+  }
+  const filter = scFilterFor(tab);
+  const data = scData(range, cmpRange, filter);
+  if (data.error) return `<div class="sc-error">${emptyHTML("Auswertung nicht geladen", scErrorText(data.error))}<button type="button" class="primary" data-sc="retry">Erneut versuchen</button></div>`;
+  if (!SC.metric[tab] || !metrics.some((m) => m.key === SC.metric[tab])) SC.metric[tab] = metrics[0].key;
+  const metric = scMetric(SC.metric[tab]);
+  const chartTypes = [["line", "Linie"], ["bar", "Balken"], ...(metric.heatmap ? [["heatmap", '<span class="sc-hide-sm">Wochentag × </span>Stunde']] : [])];
+  let chartType = SC.chart[metric.key] || metric.chart;
+  if (!chartTypes.some(([v]) => v === chartType)) chartType = metric.chart;
+  const tiles = metrics.map((m) => scKpiTile(m, range, cmpRange, data, { active: m.key === metric.key, tab })).join("");
+  let chartHTML = `<div class="sc-skel"></div>`;
+  const cmpLabel = scCompareLabel(cmpRange);
+  if (chartType === "heatmap") {
+    const heat = scNeed("stats_heatmap", { p_from: range.from, p_to: range.to, p_metric: metric.key, p_filter: filter });
+    chartHTML = heat ? (heat.error ? `<p class="sc-note">${escapeHTML(scErrorText(heat.error))}</p>` : scHeatmap(`main-${tab}`, metric, heat.data)) : chartHTML;
+  } else if (range.days === 1 && metric.heatmap) {
+    // Ein Tag: Verlauf nach Stunden
+    const heat = scNeed("stats_heatmap", { p_from: range.from, p_to: range.to, p_metric: metric.key, p_filter: filter });
+    const heatCmp = cmpRange && !cmpRange.weekday && SC.compare !== "goal" ? scNeed("stats_heatmap", { p_from: cmpRange.from, p_to: cmpRange.to, p_metric: metric.key, p_filter: filter }) : { data: null };
+    if (heat && heatCmp) {
+      const hourly = (res) => { const out = Array(24).fill(0); (res?.cells || []).forEach((c) => { out[c.h] += Number(c.v || 0); }); return out; };
+      const cur = hourly(heat.data), cmp = heatCmp.data ? hourly(heatCmp.data) : null;
+      const points = cur.map((v, h) => ({ d: range.from, v, cv: cmp ? cmp[h] : null, cd: cmpRange ? `${scCompareLabel(cmpRange)}, ${h}–${h + 1} Uhr` : null }));
+      chartHTML = scTimeChart(`main-${tab}`, metric, points, { type: "bar", labels: cur.map((_, h) => `${h} Uhr`), compareLabel: cmpLabel });
+    }
+  } else if (data.ready) {
+    chartHTML = scTimeChart(`main-${tab}`, metric, scPoints(metric, range, cmpRange, data), { type: chartType, compareLabel: cmpLabel });
+  }
+  const dims = SC.reg.dimensions.filter((d) => d.category === tab);
+  const dimCards = dims.map((dim) => {
+    const res = scNeed("stats_breakdown", { p_from: range.from, p_to: range.to, p_dimension: dim.key, p_filter: filter });
+    const ranked = SC_RANKED_DIMS.includes(dim.key);
+    const mode = SC.dimView[dim.key] || (ranked ? "rank" : "donut");
+    const modes = ranked ? [["rank", "Rangliste"], ["stacked", "Verlauf"]] : [["donut", "Anteile"], ["stacked", "Verlauf"]];
+    const inner = !res ? `<div class="sc-skel"></div>` : res.error ? `<p class="sc-note">${escapeHTML(scErrorText(res.error))}</p>`
+      : mode === "stacked" ? scStacked(`dim-${dim.key}`, dim, res.data, range, { span: 6 })
+      : mode === "rank" ? scRanking(`dim-${dim.key}`, dim, res.data) : scDonut(`dim-${dim.key}`, dim, res.data);
+    return `<section class="section sc-card" data-span="m"><header class="section-header"><h2>${escapeHTML(dim.title)}</h2>
+      <div class="sc-seg sc-noprint">${modes.map(([v, l]) => `<button type="button" class="${v === mode ? "on" : ""}" data-sc="dimview" data-dim="${dim.key}" data-mode="${v}">${l}</button>`).join("")}</div></header>
+      <div class="section-body">${inner}</div></section>`;
+  }).join("");
+  const sourceNote = [...new Set(metrics.map((m) => m.source_label))].join(", ");
+  return `<div class="sc-kpis">${tiles}</div>
+    <section class="section sc-main"><header class="section-header"><div><h2>${escapeHTML(metric.title)}</h2><span>${escapeHTML(metric.description)}</span></div>
+      <div class="sc-main-tools sc-noprint"><div class="sc-seg">${chartTypes.map(([v, l]) => `<button type="button" class="${v === chartType ? "on" : ""}" data-sc="chart" data-metric="${metric.key}" data-type="${v}">${l}</button>`).join("")}</div></div></header>
+      <div class="section-body">${chartHTML}</div></section>
+    ${dimCards ? `<div class="sc-grid">${dimCards}</div>` : ""}
+    <p class="sc-source">Quellen: ${escapeHTML(sourceNote)}. Tage und Stunden in der Zeitzone ${escapeHTML(SC.reg.timezone)}.</p>`;
+}
+
+/* ---------- Funnel ---------- */
+function scFunnelSteps(f) {
+  return {
+    reservation: [["Website-Besucher", Number(f.visitors || 0)], ["Klicks auf Reservieren", Number(f.reservation_clicks || 0)], ["Reservierungen über die Website", Number(f.website_reservations || 0)]],
+    order: [["Website-Besucher", Number(f.visitors || 0)], ["Klicks auf Bestellen", Number(f.order_clicks || 0)], ["Online-Bestellungen", Number(f.online_orders || 0)]]
+  };
+}
+function scFunnelBlock(title, steps, cmpSteps) {
+  const max = Math.max(steps[0][1], ...steps.map((s) => s[1]), 1);
+  return `<div class="sc-funnel"><h3>${escapeHTML(title)}</h3>${steps.map(([label, value], i) => {
+    // Quoten immer bezogen auf die Besucher; die letzte Stufe ist nicht je Besuch zugeordnet
+    const rate = i > 0 && steps[0][1] ? value / steps[0][1] * 100 : null;
+    const cmp = cmpSteps?.[i]?.[1];
+    return `${i > 0 ? `<div class="sc-funnel-rate">${bzIcon("arrowDown")}<b>${rate == null ? "–" : `${scNumber(rate, rate < 10 ? 1 : 0)} %`}</b><span>${i === 2 ? "bezogen auf die Besucher, nicht je Besuch zugeordnet" : "der Besucher"}</span></div>` : ""}
+      <div class="sc-funnel-step"><span class="bar" style="width:${Math.max(3, Math.round(value / max * 100))}%"></span>
+        <span class="tx"><b>${escapeHTML(scNumber(value))}</b>${escapeHTML(label)}</span>${cmp != null ? `<small>Vergleich ${escapeHTML(scNumber(cmp))}</small>` : ""}</div>`;
+  }).join("")}</div>`;
+}
+function scFunnelHTML(range, cmpRange, compact = false) {
+  const f = scNeed("stats_funnel", { p_from: range.from, p_to: range.to });
+  const fc = cmpRange && !cmpRange.weekday ? scNeed("stats_funnel", { p_from: cmpRange.from, p_to: cmpRange.to }) : { data: null };
+  if (!f || !fc) return `<div class="sc-skel tall"></div>`;
+  if (f.error) return `<div class="sc-error">${emptyHTML("Funnel nicht geladen", scErrorText(f.error))}</div>`;
+  const data = f.data;
+  if (!data.has_site) {
+    return `<div class="sc-empty">${bzIcon("funnel")}<div><b>Für den Funnel wird eine HAVIKO-Website benötigt</b>
+      <p>Der Funnel zeigt, wie viele Besucher auf Reservieren oder Bestellen klicken und wie viele Reservierungen und Bestellungen online eingehen.</p>
+      <a class="primary" href="https://builder.haviko.de/" target="_blank" rel="noopener">Website erstellen</a></div></div>`;
+  }
+  const steps = scFunnelSteps(data);
+  const cmpSteps = fc.data ? scFunnelSteps(fc.data) : null;
+  const blocks = `${scFunnelBlock("Reservieren", steps.reservation, cmpSteps?.reservation)}${data.has_direct ? scFunnelBlock("Bestellen", steps.order, cmpSteps?.order) : ""}`;
+  if (compact) return `<div class="sc-funnels compact">${blocks}</div>`;
+  return `<section class="section"><header class="section-header"><div><h2>Conversion-Funnel</h2><span>${escapeHTML(scSpan(range))}${fc.data ? ` · Vergleich ${escapeHTML(scSpan(cmpRange))}` : ""}</span></div></header>
+    <div class="section-body"><div class="sc-funnels">${blocks}</div>
+    <div class="sc-facts"><span><b>${escapeHTML(scNumber(Number(data.views || 0)))}</b> Seitenaufrufe</span><span><b>${escapeHTML(scNumber(Number(data.phone_clicks || 0)))}</b> Klicks auf Anrufen</span>
+      <span><b>${escapeHTML(scNumber(Number(data.app_reservations || 0)))}</b> Reservierungen über die App</span>${data.has_direct ? `<span><b>${escapeHTML(scNumber(Number(data.online_orders_cancelled || 0)))}</b> stornierte Online-Bestellungen</span>` : ""}</div>
+    <p class="sc-note">${bzIcon("info")}<span>So wird gezählt: Besucher und Klicks stammen von deinen HAVIKO-Websites und werden ohne Cookies erfasst. Reservierungen und Bestellungen werden nicht einzelnen Besuchen zugeordnet. Die letzte Stufe zeigt deshalb alle Online-Eingänge im Zeitraum, auch solche, die nicht über die Website kamen. Telefonische Reservierungen nach einem Klick auf Anrufen sind nicht enthalten.</span></p>
+    </div></section>`;
+}
+
+/* ---------- Dashboards ---------- */
+function scDefaultCards() {
+  const has = (k) => Boolean(scMetric(k));
+  const hasDim = (k) => Boolean(scDim(k));
+  const cards = [{ type: "hints", size: "l" }];
+  ["revenue", "orders", "average_ticket", "reservations", "site_visitors", "online_orders", "review_avg", "items_sold", "payments", "reservation_guests", "no_show_rate", "worked_hours"]
+    .filter(has).slice(0, 8).forEach((metric) => cards.push({ type: "kpi", metric, size: "s" }));
+  const main = has("revenue") ? "revenue" : "reservations";
+  if (has(main)) cards.push({ type: "line", metric: main, size: "l" });
+  if (has("orders")) cards.push({ type: "bar", metric: "orders", size: "m" });
+  if (has("revenue")) cards.push({ type: "heatmap", metric: "revenue", size: "m" });
+  else if (has("payments")) cards.push({ type: "heatmap", metric: "payments", size: "m" });
+  if (hasDim("payment_method")) cards.push({ type: "donut", dimension: "payment_method", size: "m" });
+  else if (hasDim("reservation_source")) cards.push({ type: "donut", dimension: "reservation_source", size: "m" });
+  if (hasDim("products")) cards.push({ type: "donut", dimension: "products", size: "m" });
+  if (SC.reg.sources?.website) cards.push({ type: "funnel", size: "m" });
+  cards.push({ type: "goals", size: "m" });
+  return cards;
+}
+function scCurrentDashboard() {
+  if (SC.editing) return SC.editing;
+  const list = SC.dashboards || [];
+  const found = list.find((d) => d.id === SC.dashId);
+  if (found) return found;
+  return { id: null, name: "Standard", scope: "standard", cards: scDefaultCards(), editable: false };
+}
+function scCardTitle(card) {
+  if (card.type === "hints") return "Hinweise";
+  if (card.type === "goals") return "Ziele";
+  if (card.type === "funnel") return "Conversion-Funnel";
+  if (card.dimension) return scDim(card.dimension)?.title || "Aufschlüsselung";
+  const metric = scMetric(card.metric);
+  if (!metric) return "";
+  return card.type === "heatmap" ? `${metric.title} nach Wochentag und Stunde` : metric.title;
+}
+function scCardVisible(card) {
+  if (["hints", "goals", "funnel"].includes(card.type)) return true;
+  if (card.dimension) return Boolean(scDim(card.dimension));
+  const metric = scMetric(card.metric);
+  return Boolean(metric) && (card.type !== "heatmap" || metric.heatmap);
+}
+function scGoalsList(range, data) {
+  const goals = (SC.reg.goals || []).map((g) => ({ g, metric: scMetric(g.metric) })).filter((x) => x.metric);
+  if (!goals.length) return `<div class="sc-goal-empty"><p>Lege Ziele fest, zum Beispiel Umsatz pro Woche oder Reservierungen pro Tag. Fortschritt und Hinweise erscheinen dann hier.</p>
+    <button type="button" class="secondary sc-small" data-sc="goals">${bzIcon("target")}Ziele festlegen</button></div>`;
+  if (!data.ready) return `<div class="sc-skel"></div>`;
+  return `<div class="sc-goal-list">${goals.map(({ g, metric }) => {
+    const value = scValue(metric, data.cur?.totals?.[metric.key]);
+    const target = scGoalTarget(metric, range);
+    return `<button type="button" class="sc-goal-row" data-sc="metric-tab" data-metric="${metric.key}"><span><b>${escapeHTML(metric.title)}</b>
+      <small>${["sum", "distinct"].includes(metric.aggregation) ? `${escapeHTML(scFmt(metric, Number(g.target)))} ${SC_GOAL_PERIODS[g.period] || ""} · im Zeitraum ${escapeHTML(scFmt(metric, target))}` : `Ziel ${metric.direction === "down" ? "höchstens " : ""}${escapeHTML(scFmt(metric, Number(g.target)))}`}</small></span>
+      <strong>${escapeHTML(scFmt(metric, value))}</strong>${scGoalBar(metric, value, target)}</button>`;
+  }).join("")}</div>`;
+}
+function scCardBody(card, index, range, cmpRange, data) {
+  const id = `card-${index}`;
+  const span = card.size === "s" ? 3 : card.size === "l" ? 12 : 6;
+  if (card.type === "hints") return `<div class="sc-hints">${scHintsHTML(scHints())}</div>`;
+  if (card.type === "goals") return scGoalsList(range, data);
+  if (card.type === "funnel") return scFunnelHTML(range, cmpRange, true);
+  if (card.type === "donut" || card.type === "stacked") {
+    const dim = scDim(card.dimension);
+    const res = scNeed("stats_breakdown", { p_from: range.from, p_to: range.to, p_dimension: dim.key, p_filter: {} });
+    if (!res) return `<div class="sc-skel"></div>`;
+    if (res.error) return `<p class="sc-note">${escapeHTML(scErrorText(res.error))}</p>`;
+    if (card.type === "stacked") return scStacked(id, dim, res.data, range, { span });
+    return SC_RANKED_DIMS.includes(dim.key) && span >= 6 ? scRanking(id, dim, res.data) : scDonut(id, dim, res.data, { span });
+  }
+  const metric = scMetric(card.metric);
+  if (card.type === "heatmap") {
+    const heat = scNeed("stats_heatmap", { p_from: range.from, p_to: range.to, p_metric: metric.key, p_filter: {} });
+    if (!heat) return `<div class="sc-skel"></div>`;
+    return heat.error ? `<p class="sc-note">${escapeHTML(scErrorText(heat.error))}</p>` : scHeatmap(id, metric, heat.data);
+  }
+  if (!data.ready) return `<div class="sc-skel"></div>`;
+  if (card.type === "kpi") return scKpiTile(metric, range, cmpRange, data);
+  const { cur, cmp } = scTotals(metric, range, cmpRange, data);
+  const delta = SC.compare === "none" ? null : scDelta(metric, cur, cmp, scCompareLabel(cmpRange));
+  return `<div class="sc-card-value"><strong>${escapeHTML(scFmt(metric, cur))}</strong>${delta ? scDeltaHTML(delta) : ""}</div>
+    ${scTimeChart(id, metric, scPoints(metric, range, cmpRange, data), { type: card.type, span, height: span >= 12 ? 240 : 200, compareLabel: scCompareLabel(cmpRange) })}`;
+}
+function scOverviewHTML(range, cmpRange) {
+  scLoadDashboards();
+  const dash = scCurrentDashboard();
+  const editing = Boolean(SC.editing);
+  const data = scData(range, cmpRange, {});
+  if (data.error) return `<div class="sc-error">${emptyHTML("Auswertung nicht geladen", scErrorText(data.error))}<button type="button" class="primary" data-sc="retry">Erneut versuchen</button></div>`;
+  const list = SC.dashboards || [];
+  const cards = dash.cards.map((card, index) => ({ card, index })).filter(({ card }) => scCardVisible(card));
+  const grid = cards.map(({ card, index }) => {
+    const title = scCardTitle(card);
+    const tools = editing ? `<div class="sc-card-tools">
+        <span class="sc-drag" title="Ziehen zum Verschieben">${bzIcon("drag")}</span>
+        <button type="button" data-sc="card-move" data-i="${index}" data-dir="-1" aria-label="Nach vorne">${bzIcon("left")}</button>
+        <button type="button" data-sc="card-move" data-i="${index}" data-dir="1" aria-label="Nach hinten">${bzIcon("right")}</button>
+        ${["s", "m", "l"].map((s) => `<button type="button" class="${(card.size || "m") === s ? "on" : ""}" data-sc="card-size" data-i="${index}" data-size="${s}" aria-label="Größe ${s.toUpperCase()}">${s.toUpperCase()}</button>`).join("")}
+        <button type="button" data-sc="card-remove" data-i="${index}" aria-label="Karte entfernen">${bzIcon("trash")}</button></div>` : "";
+    if (card.type === "kpi" && !editing) {
+      return `<div class="sc-card kpi" data-span="${card.size || "s"}">${scCardBody(card, index, range, cmpRange, data)}</div>`;
+    }
+    return `<section class="section sc-card ${editing ? "editing" : ""}" data-span="${card.size || "m"}" ${editing ? `draggable="true" data-sc-drag="${index}"` : ""}>
+      <header class="section-header"><h2>${escapeHTML(title)}</h2>${tools}</header>
+      <div class="section-body">${scCardBody(card, index, range, cmpRange, data)}</div></section>`;
+  }).join("");
+  const options = [`<option value="" ${!SC.dashId ? "selected" : ""}>Standard</option>`,
+    ...list.map((d) => `<option value="${escapeHTML(d.id)}" ${d.id === SC.dashId ? "selected" : ""}>${escapeHTML(d.name)} · ${d.scope === "restaurant" ? "Restaurant" : "Persönlich"}</option>`)].join("");
+  const bar = editing
+    ? `<div class="sc-dashbar editing sc-noprint"><b>${escapeHTML(SC.editing.name || "Neues Dashboard")} bearbeiten</b><span>Karten ziehen oder mit den Pfeilen verschieben, Größe S, M oder L wählen.</span>
+        <div class="sc-dash-actions"><button type="button" class="secondary" data-sc="card-add">${bzIcon("plus")}Karte hinzufügen</button>
+        ${SC.editing.id ? `<button type="button" class="secondary danger-text" data-sc="dash-delete">${bzIcon("trash")}Löschen</button>` : ""}
+        <button type="button" class="secondary" data-sc="dash-cancel">Abbrechen</button><button type="button" class="primary" data-sc="dash-save">Speichern</button></div></div>`
+    : `<div class="sc-dashbar sc-noprint"><label>Dashboard<select data-sc-input="dash">${options}</select></label>
+        <div class="sc-dash-actions">${dash.editable ? `<button type="button" class="secondary" data-sc="dash-edit">${bzIcon("edit")}Bearbeiten</button>` : `<button type="button" class="secondary" data-sc="dash-copy">${bzIcon("edit")}Anpassen</button>`}
+        <button type="button" class="secondary" data-sc="dash-new">${bzIcon("plus")}<span>Neu<span class="sc-hide-sm">es Dashboard</span></span></button></div></div>`;
+  return `${bar}<div class="sc-grid">${grid || `<div class="sc-empty">${bzIcon("grid")}<div><b>Dieses Dashboard hat noch keine Karten</b><p>Über "Karte hinzufügen" stellst du dir die Ansicht zusammen.</p></div></div>`}</div>`;
+}
+function scStartEditing(base, asCopy) {
+  SC.editing = {
+    id: asCopy ? null : base.id, name: asCopy ? (base.scope === "standard" ? "Mein Dashboard" : `${base.name} (Kopie)`) : base.name,
+    scope: asCopy ? "personal" : base.scope, cards: base.cards.filter(scCardVisible).map((c) => ({ ...c }))
+  };
+  renderAnalytics();
+}
+async function scSaveDashboard(name, scope) {
+  const draft = SC.editing;
+  if (!draft) return;
+  try {
+    const saved = await rpc("stats_dashboard_save", {
+      p_restaurant_id: app.workspace.restaurantId, p_id: draft.id, p_name: name, p_scope: scope,
+      p_cards: draft.cards.map((c) => ({ type: c.type, metric: c.metric, dimension: c.dimension, size: c.size || "m" }))
+    });
+    SC.dashboards = null;
+    SC.dashId = saved.id;
+    SC.editing = null;
+    scRemember();
+    closeModal();
+    toast("Gespeichert", scope === "restaurant" ? "Das Dashboard ist für die Restaurantleitung und das Management sichtbar." : "Dein persönliches Dashboard ist gespeichert.", "success");
+    renderAnalytics();
+  } catch (error) {
+    const message = String(error?.message || "");
+    toast("Nicht gespeichert", /limit_reached/.test(message) ? "Es sind höchstens 12 Dashboards je Bereich möglich." : /not_authorized/.test(message) ? "Restaurantweite Dashboards kann nur die Restaurantleitung speichern." : "Bitte versuche es erneut.", "error");
+  }
+}
+function scOpenSaveDialog() {
+  const draft = SC.editing;
+  openModal({
+    eyebrow: "Statistiken", title: draft.id ? "Dashboard speichern" : "Neues Dashboard speichern",
+    body: `<label class="field"><span>Name</span><input id="sc-dash-name" maxlength="60" value="${escapeHTML(draft.name || "")}" required></label>
+      <fieldset class="sc-scope"><legend>Sichtbar für</legend>
+        <label><input type="radio" name="sc-scope" value="personal" ${draft.scope !== "restaurant" ? "checked" : ""}> Nur mich (persönlich)</label>
+        ${SC.reg.can_share ? `<label><input type="radio" name="sc-scope" value="restaurant" ${draft.scope === "restaurant" ? "checked" : ""}> Ganzes Restaurant (Restaurantleitung und Management)</label>` : ""}
+      </fieldset>${SC.reg.can_share ? `<p class="field-hint">Management sieht in restaurantweiten Dashboards nur Karten ohne Geldbeträge.</p>` : ""}`,
+    footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="sc-dash-confirm">Speichern</button>`
+  });
+  setTimeout(() => $("sc-dash-name")?.focus(), 30);
+}
+function scOpenCardDialog() {
+  const metricOptions = (heatOnly) => SC.reg.categories.map((c) => {
+    const metrics = SC.reg.metrics.filter((m) => m.category === c.key && (!heatOnly || m.heatmap));
+    return metrics.length ? `<optgroup label="${escapeHTML(c.title)}">${metrics.map((m) => `<option value="${m.key}">${escapeHTML(m.title)}</option>`).join("")}</optgroup>` : "";
+  }).join("");
+  openModal({
+    eyebrow: "Dashboard", title: "Karte hinzufügen",
+    body: `<label class="field"><span>Art</span><select id="sc-card-type">${SC_CARD_TYPES.filter(([t]) => t !== "funnel" || SC.reg.sources?.website).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
+      <label class="field" id="sc-card-metric-wrap"><span>Kennzahl</span><select id="sc-card-metric">${metricOptions(false)}</select></label>
+      <label class="field" id="sc-card-heat-wrap" hidden><span>Kennzahl</span><select id="sc-card-heat">${metricOptions(true)}</select></label>
+      <label class="field" id="sc-card-dim-wrap" hidden><span>Aufschlüsselung</span><select id="sc-card-dim">${SC.reg.dimensions.map((d) => `<option value="${d.key}">${escapeHTML(d.title)}</option>`).join("")}</select></label>
+      <label class="field"><span>Größe</span><select id="sc-card-size"><option value="s">Klein (S)</option><option value="m" selected>Mittel (M)</option><option value="l">Breit (L)</option></select></label>`,
+    footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="sc-card-confirm">Hinzufügen</button>`
+  });
+  const sync = () => {
+    const type = $("sc-card-type").value;
+    $("sc-card-metric-wrap").hidden = !["kpi", "line", "bar"].includes(type);
+    $("sc-card-heat-wrap").hidden = type !== "heatmap";
+    $("sc-card-dim-wrap").hidden = !["donut", "stacked"].includes(type);
+    if (type === "kpi") $("sc-card-size").value = "s";
+  };
+  $("sc-card-type").onchange = sync;
+  sync();
+}
+function scOpenGoalsDialog() {
+  const rows = SC.reg.categories.map((c) => {
+    const metrics = SC.reg.metrics.filter((m) => m.category === c.key);
+    return metrics.length ? `<h3 class="sc-goal-cat">${escapeHTML(c.title)}</h3>${metrics.map((m) => {
+      const goal = scGoal(m.key);
+      const isSum = ["sum", "distinct"].includes(m.aggregation);
+      const suffix = { money: SC.reg.currency === "EUR" ? "€" : SC.reg.currency, percent: "%", minutes: "min", hours: "h", rating: "von 5" }[m.unit] || "";
+      return `<div class="sc-goal-edit" data-goal-metric="${m.key}"><span><b>${escapeHTML(m.title)}</b><small>${escapeHTML(m.description)}</small></span>
+        <span class="sc-goal-input"><input type="number" min="0" ${m.unit === "percent" ? 'max="100"' : m.unit === "rating" ? 'max="5"' : ""} step="${["money", "rating", "number", "percent"].includes(m.unit) ? "0.1" : "1"}" inputmode="decimal" value="${goal ? Number(goal.target) : ""}" placeholder="Kein Ziel" aria-label="Ziel für ${escapeHTML(m.title)}">${suffix ? `<em>${escapeHTML(suffix)}</em>` : ""}</span>
+        <select aria-label="Zeitraum für ${escapeHTML(m.title)}" ${isSum ? "" : "hidden"}>${Object.entries(SC_GOAL_PERIODS).map(([v, l]) => `<option value="${v}" ${(goal?.period || "week") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+    }).join("")}` : "";
+  }).join("");
+  openModal({
+    eyebrow: "Statistiken", title: "Ziele festlegen",
+    body: `<p class="field-hint">Ziele gelten für das ganze Restaurant. Summen wie Umsatz werden für den gewählten Zeitraum anteilig nach Tagen verglichen, Quoten und Durchschnitte direkt. Leeres Feld entfernt das Ziel.</p><div class="sc-goal-form">${rows}</div>`,
+    footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary" type="button" data-modal-action="sc-goals-save">Ziele speichern</button>`
+  });
+}
+async function scSaveGoals() {
+  const rows = [...document.querySelectorAll("[data-goal-metric]")];
+  const changes = rows.map((row) => {
+    const metric = scMetric(row.dataset.goalMetric);
+    const raw = row.querySelector("input").value.trim().replace(",", ".");
+    const target = raw === "" ? null : Number(raw);
+    const period = ["sum", "distinct"].includes(metric.aggregation) ? row.querySelector("select").value : "day";
+    const goal = scGoal(metric.key);
+    const same = goal ? (target != null && Number(goal.target) === target && goal.period === period) : target == null;
+    return { metric, target, period, same };
+  }).filter((c) => !c.same);
+  const invalid = changes.find((c) => c.target != null && (!Number.isFinite(c.target) || c.target < 0 || (c.metric.unit === "percent" && c.target > 100) || (c.metric.unit === "rating" && c.target > 5)));
+  if (invalid) { toast("Ziel prüfen", `Der Wert für "${invalid.metric.title}" ist nicht zulässig.`, "error"); return; }
+  try {
+    for (const change of changes) {
+      await rpc("stats_goal_set", { p_restaurant_id: app.workspace.restaurantId, p_metric: change.metric.key, p_period: change.period, p_target: change.target });
+    }
+    SC.reg = await rpc("stats_registry", { p_restaurant_id: app.workspace.restaurantId });
+    closeModal();
+    toast("Gespeichert", changes.length ? "Die Ziele sind aktualisiert." : "Es gab keine Änderungen.", "success");
+    renderAnalytics();
+  } catch (error) {
+    toast("Nicht gespeichert", "Die Ziele konnten nicht gespeichert werden. Bitte versuche es erneut.", "error");
+  }
+}
+function scOpenExportDialog() {
+  openModal({
+    eyebrow: "Statistiken", title: "Export und Berichte",
+    body: `<div class="sc-export">
+      <button type="button" class="sc-export-row" data-modal-action="sc-csv"><span class="ic">${bzIcon("download")}</span><span><b>CSV-Datei</b><small>Tageswerte der aktuellen Ansicht mit Vergleich, für Excel und Numbers</small></span></button>
+      <button type="button" class="sc-export-row" data-modal-action="sc-pdf"><span class="ic">${bzIcon("printer")}</span><span><b>PDF der aktuellen Ansicht</b><small>Öffnet den Druckdialog, dort "Als PDF sichern" wählen</small></span></button>
+      <h3>Berichte zum Drucken oder als PDF</h3>
+      <div class="sc-export-grid">
+        <button type="button" class="secondary" data-modal-action="sc-report" data-kind="lastweek">${bzIcon("report")}Wochenbericht letzte Woche</button>
+        <button type="button" class="secondary" data-modal-action="sc-report" data-kind="week">${bzIcon("report")}Wochenbericht diese Woche</button>
+        <button type="button" class="secondary" data-modal-action="sc-report" data-kind="lastmonth">${bzIcon("report")}Monatsbericht letzter Monat</button>
+        <button type="button" class="secondary" data-modal-action="sc-report" data-kind="month">${bzIcon("report")}Monatsbericht dieser Monat</button>
+      </div>
+      <p class="field-hint">Diese Auswertungen ersetzen keinen Kassenexport. Den Export für Finanzamt und Steuerberatung findest du unter Berichte.</p></div>`,
+    footer: `<button class="secondary" type="button" data-modal-action="close">Schließen</button>`
+  });
+}
+function scCSVNumber(metric, value) {
+  if (value == null || !Number.isFinite(value)) return "";
+  const digits = metric.unit === "money" || ["percent", "number", "rating", "hours", "minutes"].includes(metric.unit) ? 2 : 0;
+  return value.toFixed(digits).replace(".", ",");
+}
+async function scDownloadCSV() {
+  const range = scRange();
+  const cmpRange = SC.compare === "goal" ? null : scCompareRange(range);
+  const tab = SC.tab;
+  const filter = scFilterFor(tab);
+  const metrics = tab === "overview" || tab === "funnel" ? SC.reg.metrics : SC.reg.metrics.filter((m) => m.category === tab);
+  try {
+    const cur = await scFetch("stats_series", { p_from: range.from, p_to: range.to, p_metrics: null, p_filter: filter });
+    const cmp = cmpRange ? await scFetch("stats_series", { p_from: cmpRange.from, p_to: cmpRange.to, p_metrics: null, p_filter: filter }) : null;
+    const data = { cur, cmp, ready: true };
+    const withCmp = Boolean(cmpRange) || SC.compare === "goal";
+    const unitLabel = (m) => ({ money: SC.reg.currency || "EUR", percent: "%", minutes: "min", hours: "h" }[m.unit]);
+    const header = ["Datum", ...metrics.flatMap((m) => {
+      const t = `${m.title}${unitLabel(m) ? ` (${unitLabel(m)})` : ""}`;
+      return withCmp ? [t, `${t} ${scCompareLabel(cmpRange)}`] : [t];
+    })];
+    const series = metrics.map((m) => scPoints(m, range, cmpRange, data));
+    const rows = [];
+    for (let i = 0; i < range.days; i += 1) {
+      rows.push([scDate(scAdd(range.from, i)), ...metrics.flatMap((m, mi) => withCmp ? [scCSVNumber(m, series[mi][i].v), scCSVNumber(m, series[mi][i].cv)] : [scCSVNumber(m, series[mi][i].v)])]);
+    }
+    rows.push(["Gesamt", ...metrics.flatMap((m) => { const t = scTotals(m, range, cmpRange, data); return withCmp ? [scCSVNumber(m, t.cur), scCSVNumber(m, t.cmp)] : [scCSVNumber(m, t.cur)]; })]);
+    const csv = [header, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+    const blob = new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `haviko-statistik-${tab === "overview" ? "uebersicht" : tab}-${range.from}-bis-${range.to}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    closeModal();
+  } catch (error) {
+    toast("Export fehlgeschlagen", scErrorText(error), "error");
+  }
+}
+function scPrint(mode) {
+  document.body.classList.add(mode);
+  const done = () => { document.body.classList.remove(mode); window.removeEventListener("afterprint", done); };
+  window.addEventListener("afterprint", done);
+  // Die Klasse wirkt nur im Druck; sie wird nach dem Drucken wieder entfernt
+  setTimeout(() => window.print(), 60);
+}
+
+/* ---------- Wochen- und Monatsbericht ---------- */
+async function scOpenReport(kind) {
+  closeModal();
+  const range = scRange(kind);
+  const cmpRange = scCompareRange(range, "previous");
+  const isWeek = kind === "week" || kind === "lastweek";
+  const title = isWeek ? "Wochenbericht" : "Monatsbericht";
+  let host = $("sc-report");
+  if (!host) { host = document.createElement("div"); host.id = "sc-report"; document.body.appendChild(host); }
+  host.innerHTML = `<div class="sc-report-bar sc-noprint"><b>${title}</b><span>Wird erstellt</span></div><div class="sc-report-page"><div class="sc-skel tall"></div></div>`;
+  host.hidden = false;
+  document.body.classList.add("sc-report-open");
+  try {
+    const dims = ["channel", "payment_method", "order_channel", "products", "reservation_source", "online_fulfillment", "site_referrer", "review_rating", "team_hours"].filter((k) => scDim(k));
+    const hint = scHintRange();
+    const [cur, cmp, , ...dimResults] = await Promise.all([
+      scFetch("stats_series", { p_from: range.from, p_to: range.to, p_metrics: null, p_filter: {} }),
+      scFetch("stats_series", { p_from: cmpRange.from, p_to: cmpRange.to, p_metrics: null, p_filter: {} }),
+      scFetch("stats_series", { p_from: hint.from, p_to: hint.to, p_metrics: null, p_filter: {} }),
+      ...dims.map((k) => scFetch("stats_breakdown", { p_from: range.from, p_to: range.to, p_dimension: k, p_filter: {} }))
+    ]);
+    const data = { cur, cmp, ready: true };
+    const hints = scHints() || [];
+    const rows = SC.reg.categories.map((c) => {
+      const metrics = SC.reg.metrics.filter((m) => m.category === c.key);
+      if (!metrics.length) return "";
+      return `<tr class="cat"><th colspan="5">${escapeHTML(c.title)}</th></tr>${metrics.map((m) => {
+        const t = scTotals(m, range, cmpRange, data, "previous");
+        const delta = scDelta(m, t.cur, t.cmp, "");
+        const target = scGoalTarget(m, range);
+        const reached = target != null && t.cur != null ? Math.round(t.cur / (target || 1) * 100) : null;
+        return `<tr><td>${escapeHTML(m.title)}</td><td class="num">${escapeHTML(scFmt(m, t.cur))}</td><td class="num">${escapeHTML(scFmt(m, t.cmp))}</td>
+          <td class="num ${delta.tone}">${escapeHTML(delta.text || "–")}</td><td class="num">${target != null ? `${escapeHTML(scFmt(m, target))}${reached != null && target ? ` (${scNumber(reached)} %)` : ""}` : "–"}</td></tr>`;
+      }).join("")}`;
+    }).join("");
+    const chartPart = (metric, type) => metric ? `<div class="sc-report-chart"><h3>${escapeHTML(metric.title)} je Tag</h3>
+      ${scTimeChart(`rep-${metric.key}`, metric, scPoints(metric, range, cmpRange, data, "previous"), { type, height: 200, width: 860, compareLabel: `${cmpRange.label} ${scSpan(cmpRange)}`, legendLabel: scSpan(range) })}</div>` : "";
+    const mainMetric = scMetric("revenue") || scMetric("reservations") || SC.reg.metrics[0];
+    const second = [scMetric("orders"), scMetric("payments"), scMetric("reservations")].find((m) => m && m !== mainMetric);
+    const dimTables = dims.map((k, i) => {
+      const dim = scDim(k);
+      const res = dimResults[i];
+      const items = (res?.items || []).slice(0, k === "products" ? 10 : 8);
+      if (!items.length) return "";
+      const total = Number(res.total || 0);
+      return `<div class="sc-report-dim"><h3>${escapeHTML(dim.title)}</h3><table><tbody>${items.map((item) => `<tr><td>${escapeHTML(item.k)}</td>
+        <td class="num">${escapeHTML(scFmtUnit(dim.unit, Number(item.v)))}</td><td class="num">${total ? `${scNumber(Math.max(0, Number(item.v)) / total * 100)} %` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+    }).join("");
+    const name = app.workspace?.restaurantName || "Restaurant";
+    const created = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: SC.reg.timezone }).format(new Date());
+    host.innerHTML = `<div class="sc-report-bar sc-noprint"><b>${title}</b>
+        <button type="button" class="primary" data-sc-report="print">${bzIcon("printer")}<span>Drucken oder als PDF sichern</span></button>
+        <button type="button" class="secondary" data-sc-report="close">${bzIcon("close")}<span>Schließen</span></button></div>
+      <article class="sc-report-page">
+        <header class="sc-report-head"><div><p>${escapeHTML(name)}</p><h1>${title} ${escapeHTML(scSpan(range))}</h1>
+          <span>Vergleich: ${escapeHTML(cmpRange.label)} ${escapeHTML(scSpan(cmpRange))} · Zeitzone ${escapeHTML(SC.reg.timezone)} · erstellt am ${escapeHTML(created)}</span></div>
+          <img src="/assets/haviko-app-icon.png" alt="" width="44" height="44"></header>
+        ${hints.length ? `<section><h2>Hinweise</h2><ul class="sc-report-hints">${hints.map((h) => `<li class="${h.tone}"><b>${escapeHTML(h.title)}</b> ${escapeHTML(h.text)}</li>`).join("")}</ul>
+          <p class="sc-report-small">Hinweise beziehen sich auf die letzten 7 Tage und auf laufende Ziele, Stand ${escapeHTML(created)}.</p></section>` : ""}
+        <section><h2>Kennzahlen</h2><table class="sc-report-table"><thead><tr><th>Kennzahl</th><th class="num">Zeitraum</th><th class="num">${escapeHTML(cmpRange.label)}</th><th class="num">Veränderung</th><th class="num">Ziel</th></tr></thead><tbody>${rows}</tbody></table></section>
+        <section class="sc-report-charts">${chartPart(mainMetric, "line")}${chartPart(second, "bar")}</section>
+        ${dimTables ? `<section><h2>Aufschlüsselungen</h2><div class="sc-report-dims">${dimTables}</div></section>` : ""}
+        <footer class="sc-report-foot">Erstellt mit HAVIKO Business. Werte aus Kasse, Reservierungen, Direktbestellungen und HAVIKO-Websites, Tage in der Zeitzone ${escapeHTML(SC.reg.timezone)}. Diese Auswertung ersetzt keinen Kassenexport.</footer>
+      </article>`;
+    // Der Bericht ist eine Druckansicht: keine Trefferflächen für Tooltips
+    host.querySelectorAll(".sc-hit, .sc-guide, .sc-detail").forEach((node) => node.remove());
+    host.scrollTop = 0;
+  } catch (error) {
+    host.innerHTML = `<div class="sc-report-bar sc-noprint"><b>${title}</b><button type="button" class="secondary" data-sc-report="close">${bzIcon("close")}<span>Schließen</span></button></div>
+      <div class="sc-report-page">${emptyHTML("Bericht nicht erstellt", scErrorText(error))}</div>`;
+  }
+}
+function scCloseReport() {
+  const host = $("sc-report");
+  if (host) { host.hidden = true; host.innerHTML = ""; }
+  document.body.classList.remove("sc-report-open");
+}
+
+/* ---------- Ereignisse ---------- */
+function scOnClick(event) {
+  if (app.route !== "analytics" || SC.unavailable) return;
+  const hit = event.target.closest("[data-sc-chart][data-i]");
+  if (hit) { scShowDetail(hit.dataset.scChart, Number(hit.dataset.i)); return; }
+  const el = event.target.closest("[data-sc]");
+  if (!el) return;
+  const action = el.dataset.sc;
+  if (action === "retry") { scClearCache(false); SC.regError = null; renderAnalytics(); }
+  if (action === "tab") { SC.tab = el.dataset.tab; SC.detail = {}; scRemember(); renderAnalytics(); }
+  if (action === "metric") { SC.metric[SC.tab] = el.dataset.metric; SC.detail = {}; renderAnalytics(); }
+  if (action === "metric-tab") {
+    const metric = scMetric(el.dataset.metric);
+    if (!metric || SC.editing) return;
+    SC.tab = metric.category; SC.metric[metric.category] = metric.key; SC.detail = {}; scRemember(); renderAnalytics();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  if (action === "chart") { SC.chart[el.dataset.metric] = el.dataset.type; SC.detail = {}; renderAnalytics(); }
+  if (action === "dimview") { SC.dimView[el.dataset.dim] = el.dataset.mode; SC.detail = {}; renderAnalytics(); }
+  if (action === "detail-close") { const box = el.closest(".sc-detail"); if (box) box.hidden = true; SC.detail = {}; document.querySelectorAll(".sc .sel").forEach((n) => n.classList.remove("sel")); }
+  if (action === "day") { SC.period = "custom"; SC.from = el.dataset.d; SC.to = el.dataset.d; SC.detail = {}; scRemember(); renderAnalytics(); }
+  if (action === "goals") scOpenGoalsDialog();
+  if (action === "export") scOpenExportDialog();
+  if (action === "dash-edit") scStartEditing(scCurrentDashboard(), false);
+  if (action === "dash-copy") scStartEditing(scCurrentDashboard(), true);
+  if (action === "dash-new") { SC.editing = { id: null, name: "Neues Dashboard", scope: "personal", cards: [{ type: "hints", size: "l" }] }; renderAnalytics(); }
+  if (action === "dash-cancel") { SC.editing = null; renderAnalytics(); }
+  if (action === "dash-save") scOpenSaveDialog();
+  if (action === "dash-delete") {
+    openModal({ eyebrow: "Dashboard", title: "Dashboard löschen?", body: `<p>"${escapeHTML(SC.editing?.name || "")}" wird gelöscht. Das lässt sich nicht rückgängig machen.</p>`,
+      footer: `<button class="secondary" type="button" data-modal-action="close">Abbrechen</button><button class="primary danger" type="button" data-modal-action="sc-dash-delete-confirm">Löschen</button>` });
+  }
+  if (action === "card-add") scOpenCardDialog();
+  if (SC.editing && ["card-move", "card-size", "card-remove"].includes(action)) {
+    const cards = SC.editing.cards;
+    const i = Number(el.dataset.i);
+    if (action === "card-move") {
+      const j = i + Number(el.dataset.dir);
+      if (j >= 0 && j < cards.length) [cards[i], cards[j]] = [cards[j], cards[i]];
+    }
+    if (action === "card-size") cards[i].size = el.dataset.size;
+    if (action === "card-remove") cards.splice(i, 1);
+    renderAnalytics();
+  }
+}
+function scOnChange(event) {
+  if (app.route !== "analytics" || SC.unavailable) return;
+  const el = event.target;
+  const input = el.dataset?.scInput;
+  const filterKey = el.dataset?.scFilter;
+  if (!input && !filterKey) return;
+  if (filterKey) SC.filters[filterKey] = el.value || undefined;
+  if (input === "period") {
+    SC.period = el.value;
+    if (SC.period === "custom" && !SC.from) { const r = scRange("7"); SC.from = r.from; SC.to = r.to; }
+  }
+  if (input === "from" || input === "to") {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(el.value)) return;
+    SC[input] = el.value;
+    if (SC.from && SC.to && scDays(SC.from <= SC.to ? SC.from : SC.to, SC.from <= SC.to ? SC.to : SC.from) > SC_MAX_DAYS) {
+      toast("Zeitraum gekürzt", `Es werden höchstens ${SC_MAX_DAYS} Tage ausgewertet.`, "error");
+    }
+  }
+  if (input === "compare") SC.compare = el.value;
+  if (input === "tab") SC.tab = el.value;
+  if (input === "dash") { SC.dashId = el.value || null; }
+  SC.detail = {};
+  scRemember();
+  renderAnalytics();
+}
+// Tooltip beim Überfahren (Maus); Antippen öffnet das Detail
+function scTip() {
+  let tip = $("sc-tip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.id = "sc-tip";
+    tip.setAttribute("role", "tooltip");
+    tip.hidden = true;
+    document.body.appendChild(tip);
+  }
+  return tip;
+}
+function scHideHover() {
+  const tip = $("sc-tip");
+  if (tip) tip.hidden = true;
+  document.querySelectorAll("#view .sc-guide").forEach((g) => { g.style.display = "none"; });
+}
+function scHover(event) {
+  if (app.route !== "analytics") return;
+  const el = event.target.closest?.("[data-sc-chart][aria-label]");
+  if (!el) { scHideHover(); return; }
+  const svg = el.closest("svg");
+  document.querySelectorAll("#view .sc-guide").forEach((g) => { if (g.closest("svg") !== svg) g.style.display = "none"; });
+  const rect = el.getBoundingClientRect();
+  let top = rect.top;
+  if (el.classList.contains("sc-hit") && svg) {
+    const guide = svg.querySelector(".sc-guide");
+    const cx = Number(el.getAttribute("x")) + Number(el.getAttribute("width")) / 2;
+    if (guide) { guide.setAttribute("x1", cx); guide.setAttribute("x2", cx); guide.style.display = ""; }
+    top = Math.max(svg.getBoundingClientRect().top + 8, (event.clientY || rect.top) - 14);
+  }
+  const tip = scTip();
+  tip.textContent = el.getAttribute("aria-label") || "";
+  tip.hidden = false;
+  const half = tip.offsetWidth / 2;
+  tip.style.left = `${Math.min(window.innerWidth - half - 8, Math.max(half + 8, rect.left + rect.width / 2))}px`;
+  tip.style.top = `${Math.max(tip.offsetHeight + 8, top - 6)}px`;
+}
+let scDragIndex = null;
+$("view").addEventListener("click", scOnClick);
+$("view").addEventListener("change", scOnChange);
+$("view").addEventListener("mouseover", scHover);
+$("view").addEventListener("mouseleave", scHideHover);
+window.addEventListener("scroll", scHideHover, { passive: true });
+$("view").addEventListener("keydown", (event) => {
+  if ((event.key === "Enter" || event.key === " ") && event.target.matches?.(".sc-hit")) { event.preventDefault(); scOnClick(event); }
+});
+$("view").addEventListener("dragstart", (event) => {
+  const card = event.target.closest?.("[data-sc-drag]");
+  if (!card || !SC.editing) return;
+  scDragIndex = Number(card.dataset.scDrag);
+  card.classList.add("dragging");
+  event.dataTransfer.effectAllowed = "move";
+  try { event.dataTransfer.setData("text/plain", String(scDragIndex)); } catch (_) {}
+});
+$("view").addEventListener("dragover", (event) => {
+  if (scDragIndex == null || !event.target.closest?.("[data-sc-drag]")) return;
+  event.preventDefault();
+  document.querySelectorAll(".sc-card.drop").forEach((n) => n.classList.remove("drop"));
+  event.target.closest("[data-sc-drag]").classList.add("drop");
+});
+$("view").addEventListener("drop", (event) => {
+  const target = event.target.closest?.("[data-sc-drag]");
+  if (scDragIndex == null || !target || !SC.editing) return;
+  event.preventDefault();
+  const to = Number(target.dataset.scDrag);
+  const [card] = SC.editing.cards.splice(scDragIndex, 1);
+  SC.editing.cards.splice(to, 0, card);
+  scDragIndex = null;
+  renderAnalytics();
+});
+$("view").addEventListener("dragend", () => { scDragIndex = null; document.querySelectorAll(".sc-card.dragging, .sc-card.drop").forEach((n) => n.classList.remove("dragging", "drop")); });
+$("modal-shell").addEventListener("click", (event) => {
+  const target = event.target.closest("[data-modal-action]");
+  const action = target?.dataset.modalAction;
+  if (!action?.startsWith("sc-")) return;
+  if (action === "sc-goals-save") scSaveGoals();
+  if (action === "sc-csv") scDownloadCSV();
+  if (action === "sc-pdf") { closeModal(); scPrint("sc-print-view"); }
+  if (action === "sc-report") scOpenReport(target.dataset.kind);
+  if (action === "sc-dash-confirm") {
+    const name = $("sc-dash-name")?.value.trim();
+    if (!name) { toast("Name fehlt", "Bitte gib dem Dashboard einen Namen.", "error"); return; }
+    const scope = document.querySelector('input[name="sc-scope"]:checked')?.value || "personal";
+    scSaveDashboard(name, scope);
+  }
+  if (action === "sc-card-confirm") {
+    const type = $("sc-card-type").value;
+    const card = { type, size: $("sc-card-size").value };
+    if (["kpi", "line", "bar"].includes(type)) card.metric = $("sc-card-metric").value;
+    if (type === "heatmap") card.metric = $("sc-card-heat").value;
+    if (["donut", "stacked"].includes(type)) card.dimension = $("sc-card-dim").value;
+    if (SC.editing && SC.editing.cards.length < 24) SC.editing.cards.push(card);
+    else if (SC.editing) toast("Zu viele Karten", "Ein Dashboard hat höchstens 24 Karten.", "error");
+    closeModal();
+    renderAnalytics();
+  }
+  if (action === "sc-dash-delete-confirm") {
+    const id = SC.editing?.id;
+    if (!id) return;
+    rpc("stats_dashboard_delete", { p_restaurant_id: app.workspace.restaurantId, p_id: id })
+      .then(() => { SC.editing = null; SC.dashId = null; SC.dashboards = null; scRemember(); closeModal(); toast("Gelöscht", "Das Dashboard wurde gelöscht.", "success"); renderAnalytics(); })
+      .catch(() => toast("Nicht gelöscht", "Bitte versuche es erneut.", "error"));
+  }
+});
+document.addEventListener("click", (event) => {
+  const action = event.target.closest?.("[data-sc-report]")?.dataset.scReport;
+  if (action === "print") window.print();
+  if (action === "close") scCloseReport();
+});
+document.addEventListener("keydown", (event) => { if (event.key === "Escape" && document.body.classList.contains("sc-report-open")) scCloseReport(); });
+$("refresh-button")?.addEventListener("click", () => {
+  if (!app.workspace) return;
+  scClearCache(true); SC.dashboards = null; SC.regError = null; SC.unavailable = false;
+  scLoadRegistry();
+});
+let scResizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(scResizeTimer);
+  scResizeTimer = setTimeout(() => { if (app.route === "analytics" && SC.reg && !SC.unavailable) renderAnalytics(); }, 200);
+});
 
 function reviewAverage() {
   const reviews = app.reviews.length ? app.reviews : app.data.guestReviews;
