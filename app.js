@@ -7903,10 +7903,14 @@ function openMemberEditor(memberID = null) {
       <form id="member-form" data-id="${member?.id || ""}" data-login-name="${escapeHTML(member?.username || member?.name || "")}">
         <label class="field"><span>Name</span><input id="member-name" value="${escapeHTML(member?.name || "")}" required></label>
         <label class="field"><span>Rolle</span><select id="member-role"><option ${role === "Restaurantleitung" ? "selected" : ""}>Restaurantleitung</option><option ${role === "Service" ? "selected" : ""}>Service</option><option ${role === "Management" ? "selected" : ""}>Management</option><option ${role === "Küche" ? "selected" : ""}>Küche</option><option ${role === "Bar" ? "selected" : ""}>Bar</option></select></label>
-        <label class="field"><span>${member ? "Neues Passwort (optional)" : "Startpasswort"}</span><input id="member-password" type="password" minlength="8" autocomplete="new-password" ${member ? "" : "required"}></label>
+        ${member
+          ? `<label class="field"><span>Neues Passwort (optional)</span><input id="member-password" type="password" minlength="8" autocomplete="new-password"></label>`
+          : `<label class="field"><span>E-Mail</span><input id="member-email" type="email" inputmode="email" autocomplete="off" maxlength="254" required placeholder="name@beispiel.de"></label>
+             <p class="field-hint">Das Teammitglied bekommt einen Einladungscode per E-Mail und legt sein Passwort selbst fest. Dabei entsteht seine HAVIKO ID oder sein bestehendes Konto wird verbunden.</p>`}
         <label class="field"><span>Telefon</span><input id="member-phone" type="tel" value="${escapeHTML(member?.phone || "")}"></label>
         <label class="check"><input id="member-active" type="checkbox" ${member?.isActive !== false ? "checked" : ""}><span>Zugang ist aktiv</span></label>
-        <p class="field-hint">Der Name ist gleichzeitig der eindeutige Anmeldename. Groß- und Kleinschreibung werden nicht unterschieden. Das Passwort wird ausschließlich als sicherer Hash gespeichert.</p>
+        <p class="field-hint">Der Name ist gleichzeitig der eindeutige Anmeldename. Groß- und Kleinschreibung werden nicht unterschieden. Passwörter werden ausschließlich als sicherer Hash gespeichert.</p>
+        ${member ? `<div id="member-invite-status" class="member-invite" data-login-name="${escapeHTML(member.username || member.name)}" hidden></div>` : ""}
         <div id="member-permission-editor">${permissionEditorHTML(member, role)}</div>
       </form>
       ${member ? onboardingChecklistHTML(member.id) : ""}`,
@@ -7916,6 +7920,77 @@ function openMemberEditor(memberID = null) {
     $("member-permission-editor").innerHTML =
       permissionEditorHTML(null, $("member-role").value);
   });
+  if (member) loadMemberInviteStatus(member.username || member.name);
+}
+
+// Einladung und HAVIKO ID eines Teammitglieds (nur für die Leitung, ohne Codes und Adressen).
+async function loadMemberInviteStatus(loginName) {
+  const box = $("member-invite-status");
+  if (!box || !canManage()) return;
+  let rows = [];
+  try {
+    rows = await rpc("restaurant_member_haviko_status", { p_restaurant_id: app.workspace.restaurantId });
+  } catch {
+    return;
+  }
+  if (!Array.isArray(rows) || $("member-invite-status") !== box) return;
+  const entry = rows.find((item) => String(item.username).localeCompare(String(loginName), "de", { sensitivity: "base" }) === 0);
+  if (!entry) return;
+  const invitation = {
+    pending: ["orange", "Einladung offen", "Der Code ist 24 Stunden gültig."],
+    expired: ["red", "Einladung abgelaufen", "Sende eine neue Einladung, damit das Teammitglied sein Passwort festlegen kann."],
+    not_sent: ["orange", "Noch nicht eingeladen", "Sende die Einladung, damit das Teammitglied sein Passwort festlegen kann."],
+    accepted: ["green", "Einladung angenommen", "Das Teammitglied hat sein eigenes Passwort festgelegt."]
+  }[entry.invitation];
+  const canResend = ["pending", "expired", "not_sent"].includes(entry.invitation);
+  box.innerHTML = `
+    <div class="member-invite-row">
+      <span class="member-invite-icon" aria-hidden="true">${bzIcon(entry.haviko_id ? "check" : "team")}</span>
+      <span class="member-invite-copy">
+        <strong>${entry.haviko_id ? "Mit HAVIKO ID verbunden" : "Noch keine HAVIKO ID verbunden"}</strong>
+        <small>${invitation ? escapeHTML(invitation[2]) : "Anmeldung mit Restaurant-Kennung, Benutzername und Passwort."}</small>
+      </span>
+      ${invitation ? `<span class="badge ${invitation[0]}">${escapeHTML(invitation[1])}</span>` : ""}
+    </div>
+    ${canResend ? `<button class="secondary member-invite-button" type="button" data-modal-action="resend-member-invite" data-id="${escapeHTML(entry.username)}">${entry.invitation === "not_sent" ? "Einladung senden" : "Einladung erneut senden"}</button>` : ""}`;
+  box.hidden = false;
+}
+
+async function sendMemberInvitation(loginName, memberName) {
+  await ensureSession();
+  const response = await fetch(`${SUPABASE_URL}/functions/v1/team-member-invite-email`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({ restaurantCode: app.workspace.restaurantCode, username: loginName, memberName })
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.sent !== true) {
+    if (response.status === 429) throw new Error("Zu viele Einladungen in kurzer Zeit. Bitte versuche es später erneut.");
+    if (response.status === 409) throw new Error("Für diesen Zugang kann gerade keine Einladung verschickt werden.");
+    throw new Error("Die Einladung konnte nicht verschickt werden.");
+  }
+  return body;
+}
+
+async function resendMemberInvitation(loginName, button) {
+  if (button) button.disabled = true;
+  try {
+    await sendMemberInvitation(loginName, loginName);
+    toast("Einladung gesendet", "Das Teammitglied bekommt einen neuen Code per E-Mail. Ältere Codes gelten nicht mehr.");
+    loadMemberInviteStatus(loginName);
+  } catch (error) {
+    toast("Einladung nicht gesendet", friendlyError(error), "error");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+// Zufälliges Übergangspasswort für neue Zugänge: wird nie angezeigt und gilt nur, bis das Teammitglied
+// mit dem Einladungscode sein eigenes Passwort festlegt (must_change_password).
+function temporaryMemberPassword() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function openScheduledShiftEditor(shiftID = null, presetMemberID = null, presetDate = null) {
@@ -8033,23 +8108,29 @@ async function saveMember() {
     toast("Name bereits vergeben", "Jeder Anmeldename muss im Restaurant eindeutig sein.", "error");
     return;
   }
+  const email = memberID ? "" : String($("member-email")?.value || "").trim().toLowerCase();
+  if (!memberID && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)) {
+    toast("Nicht gespeichert", "Bitte gib eine gültige E-Mail-Adresse für die Einladung ein.", "error");
+    return;
+  }
   try {
-    const password = $("member-password").value;
     if (memberID) {
       await rpc("update_restaurant_credential_identity", {
         target_restaurant_id: app.workspace.restaurantId,
         previous_username: previousLoginName,
         member_name: member.name,
-        member_password: password,
+        member_password: $("member-password").value,
         member_role: stateRoleToDatabaseRole[roleTitle]
       });
     } else {
       await rpc("upsert_restaurant_credential", {
         target_restaurant_id: app.workspace.restaurantId,
         member_username: member.username,
-        member_password: password,
+        member_password: temporaryMemberPassword(),
         member_display_name: member.name,
-        member_role: stateRoleToDatabaseRole[roleTitle]
+        member_role: stateRoleToDatabaseRole[roleTitle],
+        member_email: email,
+        member_must_change_password: true
       });
     }
     await rpc("set_restaurant_member_profile_edit_permission", {
@@ -8057,7 +8138,18 @@ async function saveMember() {
       member_username: member.username,
       is_enabled: member.permissions.includes("editOwnProfile")
     });
-    if (await savePatch({ team: nextTeam }, memberID ? "Mitarbeiter wurde aktualisiert." : "Mitarbeiterzugang wurde erstellt.")) closeModal();
+    if (!memberID) {
+      if (!await savePatch({ team: nextTeam }, "Mitarbeiterzugang wurde erstellt.")) return;
+      closeModal();
+      try {
+        await sendMemberInvitation(member.username, member.name);
+        toast("Einladung gesendet", `${member.name} bekommt einen Einladungscode an ${email} und legt das Passwort selbst fest.`);
+      } catch (error) {
+        toast("Zugang erstellt, Einladung nicht gesendet", `${friendlyError(error)} Du kannst die Einladung im Profil erneut senden.`, "error");
+      }
+      return;
+    }
+    if (await savePatch({ team: nextTeam }, "Mitarbeiter wurde aktualisiert.")) closeModal();
   } catch (error) {
     toast("Zugang nicht gespeichert", friendlyError(error), "error");
   }
@@ -8763,6 +8855,7 @@ function handleModalClick(event) {
   if (action === "ext-confirm-deactivate") confirmExtensionDeactivation(id);
   if (action === "save-blocked-period") saveBlockedPeriod();
   if (action === "save-member") saveMember();
+  if (action === "resend-member-invite" && id) resendMemberInvitation(id, target);
   if (action === "delete-member") deleteMember(id);
   if (action === "save-device") saveDevice();
   if (action === "delete-device") deleteDevice(id);

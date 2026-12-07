@@ -273,6 +273,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--action); }
 a.compact-row, a.activity-row { color: var(--ink); text-decoration: none; }
 a.compact-row:hover, a.activity-row:hover { color: var(--action); }
 .field-hint { margin: -5px 0 16px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.member-invite { margin: 4px 0 16px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-muted); }
+.member-invite-row { display: flex; align-items: center; gap: 12px; }
+.member-invite-icon { display: grid; place-items: center; flex: 0 0 auto; width: 36px; height: 36px; border-radius: 12px; background: var(--forest); color: #fff; }
+.member-invite-icon svg { width: 18px; height: 18px; }
+.member-invite-copy { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.member-invite-copy small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.member-invite-button { width: 100%; margin-top: 12px; }
 .form-error { padding: 10px 12px; border: 1px solid #efbdc4; border-radius: 6px; background: var(--red-soft); color: var(--red); font-size: 13px; }
 
 .primary, .secondary, .quiet, .danger {
