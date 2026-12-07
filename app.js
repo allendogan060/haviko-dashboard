@@ -4227,6 +4227,8 @@ function scFmt(metric, value, compact = false) {
 }
 function scFmtUnit(unit, value) { return scFmt({ unit }, value); }
 // Differenz: bei Raten in Prozentpunkten, sonst absolut und in Prozent
+// "ggü. Vorwoche" statt "zu Vorwoche"; der lange Name "Vorheriger Zeitraum" wird im Satz zu "Vorzeitraum"
+function scVs(label) { return label ? ` ggü. ${label === "Vorheriger Zeitraum" ? "Vorzeitraum" : label}` : ""; }
 function scDelta(metric, cur, cmp, label) {
   if (cmp == null || cur == null) return { text: label ? `${label}: keine Daten` : "", tone: "", icon: "" };
   let diff = cur - cmp;
@@ -4236,12 +4238,12 @@ function scDelta(metric, cur, cmp, label) {
   const sign = diff > 0 ? "+" : diff < 0 ? "−" : "±";
   const icon = diff > 0 ? "arrowUp" : diff < 0 ? "arrowDown" : "";
   if (metric.unit === "percent") {
-    return { text: `${sign}${scNumber(Math.abs(diff), 1)} Pp.${label ? ` zu ${label}` : ""}`, tone: good, icon, diff, pp: true };
+    return { text: `${sign}${scNumber(Math.abs(diff), 1)} Pp.${scVs(label)}`, tone: good, icon, diff, pp: true };
   }
   const abs = scFmt(metric, Math.abs(diff));
-  if (!cmp) return { text: `${sign}${abs}${label ? ` zu ${label}` : ""}`, tone: good, icon, diff };
+  if (!cmp) return { text: `${sign}${abs}${scVs(label)}`, tone: good, icon, diff };
   const pct = diff / Math.abs(cmp) * 100;
-  return { text: `${sign}${abs} · ${sign}${scNumber(Math.abs(pct), Math.abs(pct) < 10 ? 1 : 0)} %${label ? ` zu ${label}` : ""}`, tone: good, icon, diff, pct };
+  return { text: `${sign}${abs} · ${sign}${scNumber(Math.abs(pct), Math.abs(pct) < 10 ? 1 : 0)} %${scVs(label)}`, tone: good, icon, diff, pct };
 }
 function scDeltaHTML(delta) {
   if (!delta?.text) return "";
