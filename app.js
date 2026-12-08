@@ -1832,7 +1832,15 @@ async function bzFillWebsiteCard(ranges, periodLabel) {
   const visitorsPrev = statSiteSum(ranges.compare, "visitors");
   const clicks = statSiteSum(ranges.range, "clicks");
   const pct = visitorsPrev ? Math.round(((visitors - visitorsPrev) / visitorsPrev) * 100) : null;
+  // Website-Aufrufe heute und in 7 Tagen (wie die Kachel der Business-App), Vergleich mit der Vorwoche
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  const dayShift = (n) => new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() + n);
+  const viewsToday = statSiteSum([dayStart, dayShift(1)], "views");
+  const views7 = statSiteSum([dayShift(-6), dayShift(1)], "views");
+  const viewsPrev7 = statSiteSum([dayShift(-13), dayShift(-6)], "views");
+  const viewsPct = viewsPrev7 ? Math.round(((views7 - viewsPrev7) / viewsPrev7) * 100) : null;
   body.innerHTML = `<div class="bz-web">
+    <div><small>Website-Aufrufe · heute</small><b>${viewsToday}</b><em class="flat">${views7} in 7 Tagen</em>${viewsPct != null ? ` <em class="${viewsPct >= 0 ? "up" : "down"}">${viewsPct >= 0 ? "+" : "−"}${Math.abs(viewsPct)}% ggü. Vorwoche</em>` : ""}${spark("views")}</div>
     <div><small>Besucher · ${escapeHTML(periodLabel)}</small><b>${visitors}</b>${pct != null ? `<em class="${pct >= 0 ? "up" : "down"}">${pct >= 0 ? "+" : "−"}${Math.abs(pct)}%</em>` : ""}${spark("visitors")}</div>
     <div><small>Klicks auf Reservieren und Bestellen</small><b>${clicks}</b>${spark("clicks")}</div>
     <div><small>Reservierungen über Website</small><b>${websiteReservations.length}</b><em class="flat">von ${app.data.reservations.filter((reservation) => statInRange(dateFromSwift(reservation.time), ranges.range)).length}</em></div>
@@ -3864,7 +3872,7 @@ function statSiteSum(range, key) {
   for (let d = new Date(range[0]); d < range[1]; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
     const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const r = statSiteDaily?.[k];
-    if (r) total += key === "clicks" ? Number(r.reservation_clicks || 0) + Number(r.order_clicks || 0) : Number(r.visitors || 0);
+    if (r) total += key === "clicks" ? Number(r.reservation_clicks || 0) + Number(r.order_clicks || 0) : key === "views" ? Number(r.views || 0) : Number(r.visitors || 0);
   }
   return total;
 }

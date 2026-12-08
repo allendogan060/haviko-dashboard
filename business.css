@@ -612,7 +612,8 @@ body[data-bz-route="overview"] .view { padding: 0 !important; width: 100%; max-w
 .bz-stars span.on { color: #e9ad28; }
 .bz-stars .bz-i { width: 14px; height: 14px; fill: currentColor; }
 
-.bz-web { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.bz-web { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1180px) { .bz-web { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .bz-web > div { padding: 12px 14px; border-radius: 16px; background: var(--bz-cream); }
 .bz-web small { display: block; color: var(--bz-muted); font-size: 12.5px; }
 .bz-web b { font-family: var(--bz-rounded); font-size: 24px; font-weight: 850; margin-right: 6px; }
