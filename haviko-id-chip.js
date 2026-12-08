@@ -34,8 +34,12 @@
       s.expires_at = Math.floor(Date.now() / 1000) + Number(s.expires_in || 3600);
       writeCookie(s);
     }
-    const r = await fetch(SUPABASE_URL + "/rest/v1/rpc/my_haviko_id", { method: "POST", headers: { apikey: KEY, Authorization: "Bearer " + s.access_token, "Content-Type": "application/json" }, body: "{}" });
-    return r.ok ? r.json() : null;
+    const call = (name) => fetch(SUPABASE_URL + "/rest/v1/rpc/" + name, { method: "POST", headers: { apikey: KEY, Authorization: "Bearer " + s.access_token, "Content-Type": "application/json" }, body: "{}" });
+    // HAVIKO Plus (08.12.2026): Stand für das Plus-Zeichen am Profilbild
+    const [r, plus] = await Promise.all([call("my_haviko_id"), call("haviko_plus_status").then((x) => (x.ok ? x.json() : null)).catch(() => null)]);
+    const p = r.ok ? await r.json() : null;
+    if (p) p.plus = !!(plus && plus.plus);
+    return p;
   }
   function mount(slot, p) {
     const from = slot.dataset.from || "account";
@@ -46,9 +50,12 @@
     }
     const ini = (String(p.display_name || p.email || "?").trim().split(/\s+/).map((w) => w[0]).join("").slice(0, 2) || "?").toUpperCase();
     const av = p.avatar_url && /^https:\/\//.test(p.avatar_url) ? '<img src="' + esc(p.avatar_url) + '" alt="">' : esc(ini);
-    slot.innerHTML = '<div class="hvchip"><button class="hvchip-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="HAVIKO ID: ' + esc(p.display_name || "") + '">' + av + "</button>" +
+    // HAVIKO Plus: kleines Plus-Zeichen oben rechts (Kreis mit Plus und goldenem Punkt)
+    const mark = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0a7a60"/><path d="M12 7v10M7 12h10" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="18.2" cy="5.8" r="2.6" fill="#f3c969" stroke="#fff" stroke-width="1.2"/></svg>';
+    slot.innerHTML = '<div class="hvchip"><button class="hvchip-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="HAVIKO ID: ' + esc(p.display_name || "") + (p.plus ? ", HAVIKO Plus" : "") + '">' + av + "</button>" +
+      (p.plus ? '<span class="hvchip-plus" aria-hidden="true">' + mark + "</span>" : "") +
       '<div class="hvchip-menu" role="menu" hidden>' +
-      '<div class="hvchip-head"><span class="hvchip-av">' + av + '</span><span><small>HAVIKO ID</small><b>' + esc(p.display_name || "Deine HAVIKO ID") + "</b><em>" + esc(p.haviko_id) + "</em></span></div>" +
+      '<div class="hvchip-head"><span class="hvchip-av">' + av + '</span><span><small>HAVIKO ID' + (p.plus ? " · PLUS" : "") + '</small><b>' + esc(p.display_name || "Deine HAVIKO ID") + "</b><em>" + esc(p.haviko_id) + "</em></span></div>" +
       '<p class="hvchip-note">Dein persönliches Konto. Der Restaurantzugang hier bleibt davon getrennt.</p>' +
       '<a role="menuitem" href="' + ID_URL + '">' + svg(I.user) + "HAVIKO ID verwalten</a>" +
       '<a role="menuitem" href="' + ID_URL + '#apps">' + svg(I.apps) + "Verbundene Apps</a>" +
@@ -74,6 +81,7 @@
     ".hvchip-btn img,.hvchip-av img{width:100%;height:100%;object-fit:cover}.hvchip-btn:focus-visible{outline:2px solid #0a8f70;outline-offset:3px}" +
     ".hvchip-menu{position:absolute;right:0;top:48px;width:280px;background:#fff;border-radius:18px;box-shadow:0 18px 50px rgba(8,55,45,.2);padding:8px;z-index:80;color:#15221e;text-align:left}" +
     ".hvchip-head{display:flex;gap:12px;align-items:center;padding:10px}.hvchip-head span:last-child{display:grid;min-width:0}.hvchip-head small{font-size:10.5px;font-weight:800;letter-spacing:.08em;color:#0a8f70}.hvchip-head b{font-size:15px}.hvchip-head em{font-style:normal;color:#68746f;font-size:12.5px;letter-spacing:.04em}" +
+    ".hvchip-plus{position:absolute;top:-4px;right:-5px;width:18px;height:18px;border-radius:50%;background:#fff;display:grid;place-items:center;box-shadow:0 1px 4px rgba(8,55,45,.25);pointer-events:none}" +
     ".hvchip-av{width:44px;height:44px;border-radius:50%;background:linear-gradient(150deg,#0a8f70,#0a5a49);color:#fff;display:grid;place-items:center;font-weight:800;overflow:hidden;flex:none}" +
     ".hvchip-note{margin:0 10px 6px;padding:9px 11px;border-radius:11px;background:#f1f7f4;color:#46544f;font-size:12.5px;line-height:1.4}" +
     ".hvchip-menu a{display:flex;align-items:center;gap:10px;padding:10px;border-radius:11px;color:inherit;text-decoration:none;font-weight:600;font-size:14px}.hvchip-menu a svg{color:#0a8f70}.hvchip-menu a:hover{background:#f3f6f4}" +
