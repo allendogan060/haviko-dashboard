@@ -6,8 +6,8 @@
 // Parameter: m=api|direct (Verbindung), t=auto|light (dunkel nur bei auto und dunklem System), app=Schlüssel (sonst aus der Seite).
 // Nicht auf Anmeldeseiten, im Website Builder, im Admin und auf öffentlichen Restaurant-Websites.
 // Sicherheit: Modell- und Nutzertext nur über textContent/DOM (haviki-render.js). innerHTML nur für feste SVG-Symbole unten.
-import { createHavikiClient, APP_WORK, appName, appUrl, loginUrl } from "./haviki-core.js?v=1";
-import { renderMessage, messageText } from "./haviki-render.js?v=1";
+import { createHavikiClient, APP_WORK, appName, appUrl, loginUrl } from "./haviki-core.js?v=2";
+import { renderMessage, messageText } from "./haviki-render.js?v=2";
 
 const P = new URL(import.meta.url).searchParams;
 const MODE = P.get("m") === "direct" ? "direct" : "api";
@@ -516,7 +516,8 @@ function init() {
   tipTimer = setTimeout(() => maybeTip(), 9000 + Math.floor(Math.random() * 6000));
 }
 
-if (!globalThis.__haviki && !BLOCKED.test(HOST)) {
+// Nicht in der Haviki-App selbst (ai.haviko.de)
+if (!globalThis.__haviki && !BLOCKED.test(HOST) && APP !== "ai") {
   globalThis.__haviki = true;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
   else init();

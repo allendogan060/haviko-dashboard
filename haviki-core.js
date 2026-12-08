@@ -120,6 +120,13 @@ export function createHavikiClient({ mode = "api" } = {}) {
     async rename(id, title) { return must(direct ? await viaRpc("haviki_thread_rename", { p_thread: id, p_title: String(title).slice(0, 120) }) : await viaApi("rename", { method: "POST", body: { id, title: String(title).slice(0, 120) } })); },
     async remove(id) { return must(direct ? await viaRpc("haviki_thread_delete", { p_thread: id }) : await viaApi("delete", { method: "POST", body: { id } })); },
     async removeAll() { return must(direct ? await viaRpc("haviki_threads_delete_all", {}) : await viaApi("delete-all", { method: "POST", body: {} })); },
+    // Ideen ("idea"), Ziele ("goal"), Bibliothek ("saved") der Haviki-App
+    async items(kind) { const k = ["idea", "goal", "saved"].includes(kind) ? kind : null; const v = must(direct ? await viaRpc("haviki_items_list", { p_kind: k }) : await viaApi(`items${k ? `?kind=${k}` : ""}`)); return Array.isArray(v) ? v : []; },
+    async saveItem({ id = null, kind, title, content = "", done = false, due = null, threadId = null }) {
+      const b = { p_id: UUID.test(id || "") ? id : null, p_kind: kind, p_title: String(title || "").slice(0, 160), p_content: String(content || "").slice(0, 20000), p_done: !!done, p_due: /^\d{4}-\d{2}-\d{2}$/.test(due || "") ? due : null, p_thread: UUID.test(threadId || "") ? threadId : null };
+      return must(direct ? await viaRpc("haviki_item_save", b) : await viaApi("item-save", { method: "POST", body: b }));
+    },
+    async deleteItem(id) { return must(direct ? await viaRpc("haviki_item_delete", { p_id: id }) : await viaApi("item-delete", { method: "POST", body: { id } })); },
     async models() { const v = must(direct ? await viaFunction({ action: "models" }) : await viaApi("models", { method: "POST", body: {} })); return v?.models || []; },
     async chat({ threadId, message, app, pageTitle, docContext, model }) {
       const body = { action: "chat", threadId: UUID.test(threadId || "") ? threadId : null, message: String(message || "").slice(0, 8000), app, pageTitle: String(pageTitle || "").slice(0, 120), docContext: docContext ? String(docContext).slice(0, 6000) : "", model: model || undefined };
