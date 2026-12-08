@@ -442,6 +442,26 @@ async function rpc(name, parameters = {}) {
   return parseResponse(response);
 }
 
+// Sitzungsdienst auf id.haviko.de (08.12.2026): erneuert serverseitig und hält den Refresh-Token in einem Cookie, das
+// Skripte nicht lesen können (HttpOnly). Einfache Anfrage (text/plain), also ohne CORS-Vorabfrage. kind: "web" = diese
+// Restaurant-Sitzung, "id" = haviko. ID. null = nicht erreichbar oder lokal; dann gilt der bisherige Weg.
+const SESSION_API = "https://id.haviko.de/session/";
+const SESSION_API_ON = window.location.protocol === "https:" && window.location.hostname.endsWith(".haviko.de");
+async function sessionApi(action, kind, body = {}, keepalive = false) {
+  if (!SESSION_API_ON) return null;
+  try {
+    const r = await fetch(SESSION_API + action, { method: "POST", credentials: "include", keepalive, headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ kind, ...body }) });
+    const v = await r.json().catch(() => null);
+    return v ? { status: r.status, v } : null;
+  } catch { return null; }
+}
+// Token vom Sitzungsdienst übernehmen: das Cookie hat er schon gesetzt, daraus den Rest (im Übergang auch den Refresh-Token)
+function sessionFromApi(v, cookieName, previous) {
+  let c = null;
+  try { c = JSON.parse(readCookie(cookieName) || "null"); } catch { c = null; }
+  return c && c.access_token === v.access_token ? c : { ...(previous || {}), access_token: v.access_token, expires_at: v.expires_at, token_type: "bearer" };
+}
+
 function saveSession(session) {
   app.session = session;
   localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
@@ -455,6 +475,9 @@ function saveSession(session) {
   document.cookie =
     `${SHARED_SESSION_COOKIE}=${encodeURIComponent(JSON.stringify(sharedSession))}; ` +
     "Max-Age=2592000; Path=/; Domain=.haviko.de; Secure; SameSite=Lax";
+  if (sharedSession.access_token && sharedSession.refresh_token) {
+    sessionApi("set", "web", { access_token: sharedSession.access_token, refresh_token: sharedSession.refresh_token, expires_at: sharedSession.expires_at }, true);
+  }
 }
 
 function readCookie(name) {
@@ -548,6 +571,13 @@ async function ensureSession() {
     app.session?.access_token &&
     Number(app.session.expires_at || 0) > Math.floor(Date.now() / 1000) + 60
   ) {
+    return app.session;
+  }
+  // Erst der Sitzungsdienst (nimmt immer den neuesten Stand aus den Cookies), sonst wie bisher selbst erneuern
+  const api = await sessionApi("token", "web");
+  if (api?.status === 200 && api.v?.access_token) {
+    app.session = sessionFromApi(api.v, SHARED_SESSION_COOKIE, app.session);
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(app.session));
     return app.session;
   }
   if (app.session?.refresh_token) {
@@ -9010,7 +9040,9 @@ async function logout() {
   if (app.isLoggingOut) return;
   app.isLoggingOut = true;
   try {
-    if (app.session?.access_token) {
+    // Sitzungsdienst: beendet die Sitzung und löscht auch das HttpOnly-Cookie. Nicht erreichbar: wie bisher direkt.
+    const api = await sessionApi("logout", "web");
+    if (!api && app.session?.access_token) {
       await fetch(`${SUPABASE_URL}/auth/v1/logout`, {
         method: "POST",
         headers: authHeaders(false)
