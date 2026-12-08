@@ -5915,7 +5915,7 @@ function openReceiptDetail(receiptID) {
   });
 }
 
-const INBOX_CATEGORY_COLOR = { Haviko: "#2878c7", Reservierungen: "#0a8f70", Konto: "#7a55b3", Team: "#ef7b45" };
+const INBOX_CATEGORY_COLOR = { Haviko: "#0a5a49", Reservierungen: "#0a8f70", Konto: "#7a55b3", Team: "#ef7b45" };
 
 function renderInbox() {
   const notifications = [...app.data.inboxNotifications].sort(
@@ -5938,7 +5938,7 @@ function renderInbox() {
               <div class="activity-copy">
                 <strong>${escapeHTML(notification.title || "Mitteilung")}</strong>
                 <span>${escapeHTML(notification.message || "")}</span>
-                <span>${escapeHTML(notification.category || "haviko.")} · ${escapeHTML(recipient)}</span>
+                <span>${escapeHTML(!notification.category || notification.category === "Haviko" ? "haviko." : notification.category)} · ${escapeHTML(recipient)}</span>
               </div>
               <span class="muted">${formatDate(notification.createdAt, { dateStyle: "medium", timeStyle: "short" })}</span>
             </article>`;
@@ -5989,7 +5989,6 @@ async function saveKitchenOperatingMode() {
 
 const SETTINGS_TABS = [
   { id: "restaurant", title: "Restaurant" },
-  { id: "billing", title: "Abrechnung" },
   { id: "betrieb", title: "Betrieb" },
   { id: "reservierung", title: "Online-Reservierung" },
   { id: "kundenbindung", title: "Kundenbindung" },
@@ -6374,13 +6373,13 @@ function settingsLegalTab() {
     <section class="section">
       <header class="section-header"><h2>Rechtliches</h2></header>
       <div class="section-body compact-list">
-        <a class="compact-row no-icon" href="https://reservierung.haviko.de/datenschutz/" target="_blank" rel="noopener">
+        <a class="compact-row no-icon" href="https://haviko.de/datenschutz/" target="_blank" rel="noopener">
           <div class="activity-copy"><strong>Datenschutzerklärung</strong><span>Aktuelle öffentliche Fassung öffnen</span></div><span class="badge">Web</span>
         </a>
-        <a class="compact-row no-icon" href="https://reservierung.haviko.de/nutzungsbedingungen/" target="_blank" rel="noopener">
+        <a class="compact-row no-icon" href="https://haviko.de/nutzungsbedingungen/" target="_blank" rel="noopener">
           <div class="activity-copy"><strong>Nutzungsbedingungen</strong><span>Aktuelle öffentliche Fassung öffnen</span></div><span class="badge">Web</span>
         </a>
-        <a class="compact-row no-icon" href="https://reservierung.haviko.de/impressum/" target="_blank" rel="noopener">
+        <a class="compact-row no-icon" href="https://haviko.de/impressum/" target="_blank" rel="noopener">
           <div class="activity-copy"><strong>Impressum</strong><span>Betreiberangaben öffnen</span></div><span class="badge">Web</span>
         </a>
       </div>
