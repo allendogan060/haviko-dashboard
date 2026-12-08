@@ -1063,7 +1063,7 @@ function toast(title, message, type = "success") {
   item.className = "toast no-icon";
   item.innerHTML = `
     <div><strong>${escapeHTML(title)}</strong><span>${escapeHTML(message)}</span></div>
-    <button type="button" aria-label="Hinweis schließen">×</button>
+    <button type="button" aria-label="Hinweis schließen">${bzIcon("close")}</button>
   `;
   item.querySelector("button").addEventListener("click", () => item.remove());
   $("toast-region").append(item);
@@ -2026,7 +2026,13 @@ const BZ_ICONS = {
   shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
   arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   arrowDown: '<path d="M12 5v14M6 13l6 6 6-6"/>',
-  cloud: '<path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.5A4 4 0 1117 18z"/>'
+  cloud: '<path d="M7 18a4 4 0 010-8 5 5 0 019.6-1.5A4 4 0 1117 18z"/>',
+  close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>',
+  arrowUpRight: '<path d="M7 17 17 7M8 7h9v9"/>',
+  heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  alert: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/>'
 };
 function bzIcon(name, cls = "") {
   return `<svg class="bz-i ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BZ_ICONS[name] || BZ_ICONS.grid}</svg>`;
@@ -2071,7 +2077,7 @@ function quickAction(route, title, subtitle) {
   return `
     <button class="compact-row quiet full no-icon" type="button" data-route="${route}">
       <span class="activity-copy"><strong>${escapeHTML(title)}</strong>${subtitle ? `<span>${escapeHTML(subtitle)}</span>` : ""}</span>
-      <span>›</span>
+      ${bzIcon("chev", "chev")}
     </button>
   `;
 }
@@ -2430,8 +2436,10 @@ function printTableQrCodes() {
     img{width:180px;height:180px}b{display:block;font-size:20px;margin-top:8px}small{color:#666}
     p{margin:6px 0 0;font-size:13px;color:#094038;font-weight:600}</style></head><body>
     <div class="g">${cards.replace(/<\/figcaption>/g, "<p>Scannen &amp; bestellen</p></figcaption>")}</div>
-    <script>window.onload=()=>window.print()<\/script></body></html>`);
+    </body></html>`);
   win.document.close();
+  win.focus();
+  setTimeout(() => win.print(), 300);
 }
 
 function renderOrders() {
@@ -3264,8 +3272,8 @@ function openCategoryManager() {
             <span class="category-swatch" style="background:${itemColor(app.data.categoryColors[category] || "blue")}"></span>
             <div class="activity-copy"><strong>${escapeHTML(category)}</strong><span>${app.data.categoryParents[category] ? `Unterkategorie von ${escapeHTML(app.data.categoryParents[category])}` : "Hauptkategorie"}</span></div>
             <div class="category-actions">
-              <button class="row-button" type="button" data-modal-action="move-category-up" data-id="${escapeHTML(category)}" aria-label="${escapeHTML(category)} nach oben verschieben" ${index === 0 ? "disabled" : ""}>↑</button>
-              <button class="row-button" type="button" data-modal-action="move-category-down" data-id="${escapeHTML(category)}" aria-label="${escapeHTML(category)} nach unten verschieben" ${index === app.data.categories.length - 1 ? "disabled" : ""}>↓</button>
+              <button class="row-button" type="button" data-modal-action="move-category-up" data-id="${escapeHTML(category)}" aria-label="${escapeHTML(category)} nach oben verschieben" ${index === 0 ? "disabled" : ""}>${bzIcon("arrowUp")}</button>
+              <button class="row-button" type="button" data-modal-action="move-category-down" data-id="${escapeHTML(category)}" aria-label="${escapeHTML(category)} nach unten verschieben" ${index === app.data.categories.length - 1 ? "disabled" : ""}>${bzIcon("arrowDown")}</button>
               <button class="row-button danger-text" type="button" data-modal-action="delete-category" data-id="${escapeHTML(category)}" aria-label="${escapeHTML(category)} löschen" ${category === "Speisen" || app.data.products.some((product) => product.category === category) ? "disabled" : ""}>−</button>
             </div>
           </div>`).join("")}
@@ -3416,10 +3424,10 @@ function renderScheduleGrid() {
       <header class="section-header">
         <h2>Dienstplan</h2>
         <div class="tool-actions" style="margin:0;">
-          <button class="row-button" type="button" data-week-offset="prev">←</button>
+          <button class="row-button" type="button" data-week-offset="prev" aria-label="Vorherige Woche">${bzIcon("chev", "flip")}</button>
           <span class="badge">${rangeLabel}</span>
           <button class="row-button" type="button" data-week-offset="today">Heute</button>
-          <button class="row-button" type="button" data-week-offset="next">→</button>
+          <button class="row-button" type="button" data-week-offset="next" aria-label="Nächste Woche">${bzIcon("chev")}</button>
         </div>
       </header>
       <div class="section-body" style="overflow-x:auto;">
@@ -3843,14 +3851,14 @@ function annualRecap(payments) {
 
 /* ---------- Statistikzentrale (Computer) ---------- */
 const STAT_METRICS = {
-  revenue: { title: "Umsatz", symbol: "€", kind: "money", owner: true },
-  orders: { title: "Bestellungen", symbol: "☷", kind: "count" },
-  average: { title: "Ø Bestellwert", symbol: "Ø", kind: "money", owner: true },
-  tips: { title: "Trinkgeld", symbol: "♡", kind: "money", owner: true },
-  reservations: { title: "Reservierungen", symbol: "□", kind: "count" },
-  guests: { title: "Reservierungsgäste", symbol: "◎", kind: "count" },
-  website: { title: "Website-Besucher", symbol: "◍", kind: "count", website: true },
-  websiteClicks: { title: "Website-Klicks (Reservieren, Bestellen)", symbol: "↗", kind: "count", website: true }
+  revenue: { title: "Umsatz", icon: "card", kind: "money", owner: true },
+  orders: { title: "Bestellungen", icon: "tray", kind: "count" },
+  average: { title: "Ø Bestellwert", icon: "chart", kind: "money", owner: true },
+  tips: { title: "Trinkgeld", icon: "heart", kind: "money", owner: true },
+  reservations: { title: "Reservierungen", icon: "calendar", kind: "count" },
+  guests: { title: "Reservierungsgäste", icon: "team", kind: "count" },
+  website: { title: "Website-Besucher", icon: "globe", kind: "count", website: true },
+  websiteClicks: { title: "Website-Klicks (Reservieren, Bestellen)", icon: "arrowUpRight", kind: "count", website: true }
 };
 // Tageswerte der HAVIKO-Websites (cookielos gezählt), einmal pro Sitzung geladen
 let statSiteDaily = null;
@@ -3998,7 +4006,7 @@ function renderAnalyticsLegacy() {
     const prev = compareRange ? statValue(key, compareRange) : null;
     const delta = statDelta(value, prev, STAT_METRICS[key].kind);
     return `<button type="button" class="metric stat-card ${key === metricKey ? "active" : ""}" data-stat-metric="${key}">
-      <div class="metric-head"><span>${escapeHTML(STAT_METRICS[key].title)}</span><b class="metric-symbol">${STAT_METRICS[key].symbol}</b></div>
+      <div class="metric-head"><span>${escapeHTML(STAT_METRICS[key].title)}</span><b class="metric-symbol">${bzIcon(STAT_METRICS[key].icon)}</b></div>
       <strong>${escapeHTML(statFormat(key, value))}</strong><small class="stat-delta ${delta.tone}">${escapeHTML(delta.text)}</small></button>`;
   }).join("");
   const payments = (app.data.paymentRecords || []).filter((p) => statInRange(dateFromSwift(p.createdAt), range));
@@ -5885,7 +5893,7 @@ function renderInbox() {
             : "Für alle";
           return `
             <article class="activity-row">
-              <span class="activity-icon" style="background:color-mix(in srgb, ${color} 16%, white);color:${color}">${notification.isProblem ? "!" : "✉"}</span>
+              <span class="activity-icon" style="background:color-mix(in srgb, ${color} 16%, white);color:${color}">${bzIcon(notification.isProblem ? "alert" : "mail")}</span>
               <div class="activity-copy">
                 <strong>${escapeHTML(notification.title || "Mitteilung")}</strong>
                 <span>${escapeHTML(notification.message || "")}</span>
@@ -6034,11 +6042,13 @@ function billingInvoiceHTML(month) {
 function downloadBillingInvoice(monthKey) {
   const month = billingMonths().find((item) => item.key === monthKey);
   if (!month) return;
-  const win = window.open("", "_blank", "noopener,noreferrer");
+  // Ohne "noopener": damit gibt window.open null zurück und die Rechnung ließe sich nie öffnen.
+  const win = window.open("", "_blank");
   if (!win) {
     toast("Popup blockiert", "Erlaube Popups, um die Rechnung als PDF zu speichern.", "error");
     return;
   }
+  win.opener = null;
   win.document.write(billingInvoiceHTML(month));
   win.document.close();
   win.focus();
@@ -9155,7 +9165,7 @@ function renderDashboardIncidentBanner() {
   container.innerHTML = `
     <div class="compact-row no-icon" style="background:var(--red);color:white;border-radius:var(--radius, 8px);padding:12px 14px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
       <span>${escapeHTML(message)}</span>
-      <button type="button" id="dashboard-incident-dismiss" style="border:0;background:none;color:white;font-size:18px;line-height:1;cursor:pointer;padding:2px 4px;" aria-label="Hinweis schließen">×</button>
+      <button type="button" id="dashboard-incident-dismiss" style="border:0;background:none;color:white;font-size:18px;line-height:1;cursor:pointer;padding:2px 4px;" aria-label="Hinweis schließen">${bzIcon("close")}</button>
     </div>`;
   $("dashboard-incident-dismiss")?.addEventListener("click", () => {
     incidentBannerDismissed = true;
