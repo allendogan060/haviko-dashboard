@@ -298,3 +298,21 @@
 .hvk-pending { color: var(--hvk-muted); font-size: 13.5px; animation: hvk-pulse 1.4s ease-in-out infinite; }
 @keyframes hvk-pulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .hvk-pending { animation: none; } }
+/* Kontingent: zwei Balken (Tageskontingent, haviko. Plus +100 %) und Countdown bis zum Zurücksetzen */
+.hvk-quota { display: grid; gap: 9px; }
+.hvk-qrow { display: grid; gap: 5px; }
+.hvk-qhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--hvk-muted); }
+.hvk-qhead > span { display: inline-flex; align-items: center; gap: 5px; }
+.hvk-qhead b { color: var(--hvk-ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.hvk-qtrack { height: 8px; border-radius: 999px; background: var(--hvk-line); overflow: hidden; }
+.hvk-qtrack span { display: block; height: 100%; border-radius: 999px; background: var(--hvk-forest); transition: width .3s ease; }
+.hvk-qrow.is-locked .hvk-qtrack, .hvk-qrow.is-locked .hvk-qhead > span { opacity: .55; }
+.hvk-qhint { font-size: 12px; font-weight: 600; color: var(--hvk-green); text-decoration: none; }
+a.hvk-qhint:hover { text-decoration: underline; }
+.hvk-qreset { font-size: 12px; color: var(--hvk-muted); margin: 0; }
+.hvk-qclock { opacity: .8; }
+.hvk-compose.is-exhausted textarea { cursor: not-allowed; }
+.hvk-compose.is-exhausted .hvk-send:disabled { opacity: .4; cursor: not-allowed; }
+.hvk-compose.is-exhausted textarea::placeholder { color: var(--hvk-ink); opacity: .85; }
+@media (prefers-color-scheme: dark) { .hvk-root.hvk-auto .hvk-qtrack span { background: var(--hvk-green); } }
+@media (prefers-reduced-motion: reduce) { .hvk-qtrack span { transition: none; } }

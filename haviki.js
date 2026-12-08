@@ -8,6 +8,7 @@
 // Sicherheit: Modell- und Nutzertext nur über textContent/DOM (haviki-render.js). innerHTML nur für feste SVG-Symbole unten.
 import { createHavikiClient, APP_WORK, appName, appUrl, loginUrl } from "./haviki-core.js?v=3";
 import { renderMessage, messageText } from "./haviki-render.js?v=3";
+import { stampQuota, quotaOf, quotaView, quotaTicker, exhaustedText } from "./haviki-quota.js?v=1";
 
 const P = new URL(import.meta.url).searchParams;
 const MODE = P.get("m") === "direct" ? "direct" : "api";
@@ -197,7 +198,7 @@ function init() {
     row.append(el("span", null, label), cb, el("span", "hvk-switch")); return row;
   };
   const bDelAll = btn("hvk-mitem hvk-danger", null, "trash", "Alle Chats löschen");
-  const quota = el("p", "hvk-mquota");
+  const quota = el("div", "hvk-mquota");
   menu.append(toggle("Ton bei Antworten", "sound"), toggle("Tipps anzeigen", "tips"), quota, bDelAll);
 
   const body = el("div", "hvk-body");
@@ -234,168 +235,34 @@ function init() {
   }
   async function loadStatus(force = false) {
     if (!force && state.status && Date.now() - state.statusAt < 60000) return state.status;
-    try { state.status = await client.status(APP); } catch { state.status = state.status || { signed_in: client.signedInHint(), offline: true }; }
+    try { state.status = stampQuota(await client.status(APP)); } catch { state.status = state.status || { signed_in: client.signedInHint(), offline: true }; }
     state.statusAt = Date.now();
     renderQuota();
     return state.status;
   }
+  // Kontingent: zwei Balken und Countdown (haviki-quota.js); erschöpft: Eingabe gesperrt bis zum Zurücksetzen
   function renderQuota() {
     const s = state.status;
-    if (!s?.signed_in || s.limit == null) { quota.textContent = ""; return; }
-    // Kontingent nach Aufwand: Prozent des Tageskontingents (lange Antworten und Fotos zählen mehr)
-    const pct = Math.max(0, Math.min(100, Math.round(Number(s.percent ?? s.used) || 0)));
-    quota.textContent = s.global_full ? "Haviki ist heute sehr gefragt. Morgen bin ich wieder für dich da." : `${pct} % deines Tageskontingents genutzt. ${s.plus ? "haviko. Plus: +100 % Kontingent." : "Mit haviko. Plus +100 % Kontingent."}`;
-    note.textContent = pct >= 85 && pct < 100 ? `${pct} % deines Tageskontingents genutzt. Haviki ist eine KI und kann sich irren.` : "Haviki ist eine KI und kann sich irren. Prüfe wichtige Angaben.";
+    quota.replaceChildren();
+    if (s?.signed_in && !s.offline) quota.append(quotaView(s));
+    updateComposer();
   }
+  function quotaBlocked() { const q = quotaOf(state.status); return !!q && q.exhausted && !q.globalFull; }
+  function updateComposer() {
+    const blocked = quotaBlocked();
+    ta.disabled = blocked && !state.busy;
+    ta.placeholder = blocked ? exhaustedText(quotaOf(state.status)) : "Frag Haviki etwas ...";
+    bSend.disabled = blocked || state.busy;
+    form.classList.toggle("is-exhausted", blocked);
+  }
+  quotaTicker(renderQuota, () => loadStatus(true), () => state.status);
 
-  function renderSign() {
-    vSign.replaceChildren();
-    const box = el("div", "hvk-signbox");
-    box.append(avatar("hvk-av-big"), el("h3", null, "Hallo, ich bin Haviki."),
-      el("p", null, "Melde dich mit deiner haviko. ID an, dann helfe ich dir beim Schreiben, Planen und Organisieren. Deine Chats findest du in allen haviko.-Apps wieder."));
-    const a = el("a", "hvk-primary"); a.href = loginUrl(); a.append(ic("user"), el("span", null, "Mit haviko. ID anmelden"));
-    box.append(a); vSign.append(box);
-  }
-
-  function renderStart() {
-    vStart.replaceChildren();
-    const s = state.status || {};
-    const hello = el("div", "hvk-hello");
-    hello.append(avatar("hvk-av-big"), el("h3", null, s.first_name ? `Hallo ${s.first_name}.` : "Hallo."), el("p", null, "Was machen wir heute?"));
-    vStart.append(hello);
-    if (s.top_app && s.top_app !== APP && APP_WORK[s.top_app]) {
-      const go = el("a", "hvk-continue"); go.href = appUrl(s.top_app);
-      go.append(ic("arrow"), el("span", null, `Weiter an ${APP_WORK[s.top_app]} arbeiten`), el("em", null, `haviko. ${appName(s.top_app)}`));
-      vStart.append(go);
-    }
-    vStart.append(el("p", "hvk-label", "Vorlagen"));
-    const grid = el("div", "hvk-tpl");
-    templates().forEach((t) => {
-      const b = el("button", "hvk-tcard"); b.type = "button";
-      b.append(ic(t.icon, 18), el("strong", null, t.title), el("span", null, t.text));
-      b.addEventListener("click", () => {
-        if (t.doc && docScope()) setDoc(true);
-        if (t.send) send(t.send);
-        else { ta.value = t.fill; autosize(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
-      });
-      grid.append(b);
-    });
-    vStart.append(grid);
-  }
-
-  function msgUser(text) {
-    const m = el("div", "hvk-m hvk-mu");
-    const bubble = el("div", "hvk-bubble", text);
-    m.append(bubble); vLog.append(m); return m;
-  }
-  function msgAssistant(text, { animate = false } = {}) {
-    const m = el("div", "hvk-m hvk-ma");
-    const content = el("div", "hvk-content");
-    m.append(avatar("hvk-av-msg"), content);
-    vLog.append(m);
-    const finish = () => {
-      content.replaceChildren(renderMessage(text, { onForm: (t) => send(t) }));
-      const tools = el("div", "hvk-mtools");
-      const c = btn("hvk-mt", "Antwort kopieren", "copy");
-      c.addEventListener("click", async () => { try { await navigator.clipboard.writeText(messageText(text)); c.replaceChildren(ic("check")); setTimeout(() => c.replaceChildren(ic("copy")), 1400); } catch { /* egal */ } });
-      tools.append(c); m.append(tools);
-      scrollEnd();
-    };
-    if (!animate || reduced()) { finish(); return m; }
-    // Wort für Wort einblenden (nur der Text vor dem ersten Formblock), danach die fertige Darstellung
-    const plain = text.split(/```/)[0].trim() || messageText(text).slice(0, 400);
-    const words = plain.split(/(\s+)/);
-    const live = el("div", "hvk-p hvk-stream"); live.setAttribute("aria-hidden", "true");
-    content.append(live);
-    const per = Math.max(1, Math.ceil(words.length / 70));
-    let i = 0;
-    const tick = () => {
-      if (!m.isConnected) return;
-      live.textContent += words.slice(i, i + per).join("");
-      i += per; scrollEnd();
-      if (i < words.length) setTimeout(tick, 22); else setTimeout(finish, 60);
-    };
-    tick();
-    return m;
-  }
-  function typing() {
-    const m = el("div", "hvk-m hvk-ma hvk-typing");
-    const dots = el("div", "hvk-dots"); dots.append(el("i"), el("i"), el("i"));
-    m.append(avatar("hvk-av-msg hvk-av-busy"), dots, el("span", "hvk-vh", "Haviki schreibt"));
-    vLog.append(m); scrollEnd(); return m;
-  }
-  function msgError(text, retry) {
-    const m = el("div", "hvk-m hvk-merr"); m.setAttribute("role", "alert");
-    m.append(el("p", null, text));
-    if (retry) { const r = btn("hvk-retry", null, "retry", "Erneut senden"); r.addEventListener("click", () => { m.remove(); retry(); }); m.append(r); }
-    vLog.append(m); scrollEnd();
-  }
-  const scrollEnd = () => { body.scrollTop = body.scrollHeight; };
-
-  function renderLog() {
-    vLog.replaceChildren();
-    state.messages.forEach((x) => (x.role === "user" ? msgUser(x.content) : msgAssistant(x.content)));
-    requestAnimationFrame(scrollEnd);
-  }
-
-  async function renderHistory() {
-    vHist.replaceChildren(el("p", "hvk-label", "Letzte Chats"));
-    const listBox = el("div", "hvk-hlist"); listBox.setAttribute("aria-busy", "true");
-    listBox.append(el("div", "hvk-skel"), el("div", "hvk-skel"), el("div", "hvk-skel"));
-    vHist.append(listBox);
-    let items = [];
-    try { items = await client.threads(); } catch (e) { listBox.replaceChildren(el("p", "hvk-empty", e.message)); listBox.removeAttribute("aria-busy"); return; }
-    listBox.removeAttribute("aria-busy");
-    listBox.replaceChildren();
-    if (!items.length) { listBox.append(el("p", "hvk-empty", "Noch keine Chats. Frag Haviki etwas, dann erscheint dein Verlauf hier, in allen haviko.-Apps.")); return; }
-    items.forEach((t) => {
-      const row = el("div", `hvk-hrow${t.id === state.thread ? " is-current" : ""}`);
-      const open = el("button", "hvk-hopen"); open.type = "button";
-      open.append(el("strong", null, t.title), el("span", null, `${appName(t.app)} · ${ago(t.updated_at)}`));
-      open.addEventListener("click", () => openThread(t.id));
-      const ren = btn("hvk-hb", `Chat „${t.title}“ umbenennen`, "edit");
-      const del = btn("hvk-hb", `Chat „${t.title}“ löschen`, "trash");
-      ren.addEventListener("click", () => {
-        const inp = el("input", "hvk-rename"); inp.value = t.title; inp.maxLength = 80; inp.setAttribute("aria-label", "Neuer Name");
-        const ok = btn("hvk-hb", "Name speichern", "check");
-        const save = async () => { const v = inp.value.trim(); if (v && v !== t.title) { try { await client.rename(t.id, v); } catch { /* bleibt */ } } renderHistory(); };
-        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } if (e.key === "Escape") { e.stopPropagation(); renderHistory(); } });
-        ok.addEventListener("click", save);
-        row.replaceChildren(inp, ok); inp.focus(); inp.select();
-      });
-      del.addEventListener("click", () => {
-        const q = el("div", "hvk-confirm"); q.append(el("span", null, "Chat löschen?"));
-        const yes = btn("hvk-danger-btn", null, null, "Löschen"), no = btn("hvk-ghost", null, null, "Abbrechen");
-        yes.addEventListener("click", async () => { try { await client.remove(t.id); } catch { /* egal */ } if (state.thread === t.id) resetChat(); renderHistory(); });
-        no.addEventListener("click", () => renderHistory());
-        q.append(yes, no); row.replaceChildren(q); no.focus();
-      });
-      row.append(open, ren, del); listBox.append(row);
-    });
-  }
-
-  async function openThread(id) {
-    show("log"); vLog.replaceChildren(typing());
-    try {
-      const t = await client.thread(id);
-      if (!t) throw new Error("x");
-      state.thread = t.id; LS.set("current", t.id);
-      state.messages = (t.messages || []).map((m) => ({ role: m.role, content: m.content }));
-      renderLog();
-      ta.focus();
-    } catch { state.thread = null; LS.set("current", null); state.messages = []; renderStart(); show("start"); }
-  }
-  function resetChat() {
-    state.thread = null; state.messages = []; LS.set("current", null);
-    vLog.replaceChildren(); renderStart(); show("start");
-  }
-
-  /* ---------- Senden ---------- */
   async function send(text) {
     const message = String(text || "").trim();
     if (!message || state.busy) return;
     const st = await loadStatus();
     if (!st?.signed_in) { renderSign(); show("sign"); return; }
+    if (quotaBlocked()) { updateComposer(); return; }
     unlockAudio();
     state.busy = true; bSend.disabled = true; form.setAttribute("aria-busy", "true");
     if (state.view !== "log") { show("log"); if (!state.messages.length) vLog.replaceChildren(); }
@@ -408,7 +275,7 @@ function init() {
       dots.remove();
       state.thread = r.threadId || state.thread; LS.set("current", state.thread);
       state.messages.push({ role: "assistant", content: r.reply });
-      if (state.status && (r.percent ?? r.used) != null) { state.status.percent = r.percent ?? r.used; state.status.used = state.status.percent; state.status.limit = 100; renderQuota(); }
+      if (state.status) { stampQuota(state.status, r); renderQuota(); }
       msgAssistant(r.reply, { animate: true });
       sr.textContent = `Haviki: ${messageText(r.reply).slice(0, 600)}`;
       bing();
@@ -420,7 +287,7 @@ function init() {
       else msgError(e.message, canRetry && e.reason !== "rate" ? () => { vLog.lastElementChild?.classList.contains("hvk-mu") && vLog.lastElementChild.remove(); send(message); } : null);
       if (e.reason === "limit" || e.reason === "global") loadStatus(true);
     } finally {
-      state.busy = false; bSend.disabled = false; form.removeAttribute("aria-busy");
+      state.busy = false; form.removeAttribute("aria-busy"); updateComposer();
       if (!panel.hidden && state.view === "log") ta.focus();
     }
   }
