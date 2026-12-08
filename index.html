@@ -5,21 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://dlapwemckfhxklytbqkk.supabase.co wss://dlapwemckfhxklytbqkk.supabase.co https://api.open-meteo.com https://nominatim.openstreetmap.org; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="theme-color" content="#094038">
-  <meta name="application-name" content="Haviko">
-  <meta name="apple-mobile-web-app-title" content="Haviko">
+  <meta name="application-name" content="haviko.">
+  <meta name="apple-mobile-web-app-title" content="haviko.">
   <meta name="apple-itunes-app" content="app-id=6794772408, app-argument=https://business.haviko.de/">
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
-  <title>Haviko Dashboard</title>
+  <title>haviko. Dashboard</title>
   <meta name="theme-color" content="#094038">
-  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=8">
-  <link rel="icon" type="image/png" sizes="48x48" href="/assets/favicon-48.png?v=8">
-  <link rel="icon" type="image/png" sizes="192x192" href="/assets/haviko-icon-192.png?v=8">
-  <link rel="shortcut icon" type="image/png" href="/assets/favicon-48.png?v=8">
-  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png?v=8">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png?v=9">
+  <link rel="icon" type="image/png" sizes="48x48" href="/assets/favicon-48.png?v=9">
+  <link rel="icon" type="image/png" sizes="192x192" href="/assets/haviko-icon-192.png?v=9">
+  <link rel="shortcut icon" type="image/png" href="/assets/favicon-48.png?v=9">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png?v=9">
   <link rel="manifest" href="./site.webmanifest?v=7">
   <link rel="stylesheet" href="./styles.css?v=10">
   <script src="./access.js?v=2"></script>
-  <link rel="stylesheet" href="/haviko-app.css?v=1">
+  <link rel="stylesheet" href="/haviko-app.css?v=2">
   <link rel="stylesheet" href="./business.css?v=17">
   <link rel="stylesheet" href="./haviki.css?v=2">
 </head>
@@ -36,25 +36,25 @@
 
   <section class="boot-shell" id="boot-shell" aria-live="polite">
     <img class="boot-mark" src="/assets/haviko-app-icon.png" alt="">
-    <strong>Haviko</strong>
+    <strong>haviko.</strong>
     <span>Arbeitsbereich wird geöffnet</span>
     <i aria-hidden="true"></i>
   </section>
 
   <section class="development-gate hidden" id="maintenance-shell" aria-label="Wartungsarbeiten">
-    <div class="gate-brand"><img class="brand-mark" src="/assets/haviko-app-icon.png" alt=""><strong>Haviko<span class="hv-capsule">Business</span></strong></div>
+    <div class="gate-brand"><img class="brand-mark" src="/assets/haviko-app-icon.png" alt=""><strong>haviko<span class="hv-dot">.</span><span class="hv-capsule">Business</span></strong></div>
     <p class="eyebrow">Wartungsarbeiten</p>
     <h1>Kurz nicht verfügbar</h1>
-    <p id="maintenance-message">Haviko führt gerade Wartungsarbeiten durch. Bitte versuche es in Kürze erneut.</p>
+    <p id="maintenance-message">haviko. führt gerade Wartungsarbeiten durch. Bitte versuche es in Kürze erneut.</p>
   </section>
 
   <main class="auth-shell hidden" id="auth-shell">
     <section class="auth-brand">
-      <div class="brand-lockup"><img class="brand-mark large" src="/assets/haviko-app-icon.png" alt=""><span>Haviko<span class="hv-capsule light">Business</span></span></div>
+      <div class="brand-lockup"><img class="brand-mark large" src="/assets/haviko-app-icon.png" alt=""><span>haviko.<span class="hv-capsule light">Business</span></span></div>
       <div>
-        <p class="eyebrow">Haviko Verwaltung</p>
+        <p class="eyebrow">haviko.-Verwaltung</p>
         <h1>Restaurantbetrieb</h1>
-        <p>Tische, Reservierungen, Bestellungen und Team zentral verwalten. Änderungen werden mit der Haviko-App synchronisiert.</p>
+        <p>Tische, Reservierungen, Bestellungen und Team zentral verwalten. Änderungen werden mit der haviko.-App synchronisiert.</p>
       </div>
       <div class="auth-points" aria-label="Funktionen">
         <span>App und Web synchron</span>
@@ -65,7 +65,7 @@
 
     <section class="auth-panel">
       <div class="auth-heading">
-        <p class="eyebrow">Haviko Web</p>
+        <p class="eyebrow">haviko. Web</p>
         <h2 id="auth-title">Anmelden</h2>
         <p id="auth-subtitle">Mit Restaurantkennung und persönlichem Zugang.</p>
       </div>
@@ -88,7 +88,7 @@
           <span>Passwort</span>
           <input id="login-password" type="password" autocomplete="current-password" minlength="6" required>
         </label>
-        <p class="field-hint">Geräte- und Druckerzugänge werden ausschließlich in der Haviko-App verwendet.</p>
+        <p class="field-hint">Geräte- und Druckerzugänge werden ausschließlich in der haviko.-App verwendet.</p>
         <p class="form-error hidden" id="login-error" role="alert"></p>
         <button class="primary full" id="login-submit" type="submit">Anmelden</button>
       </form>
@@ -132,7 +132,7 @@
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <span class="footer-brand"><strong>Haviko</strong> Dashboard</span>
+        <span class="footer-brand"><strong>haviko<span class="hv-dot">.</span></strong> Dashboard</span>
         <div class="footer-links">
           <a href="https://haviko.de/datenschutz">Datenschutz</a>
           <a href="https://haviko.de/impressum">Impressum</a>
@@ -146,7 +146,7 @@
     <aside class="sidebar">
       <div class="sidebar-brand">
         <img class="brand-mark" src="/assets/haviko-app-icon.png" alt="">
-        <div><strong>Haviko</strong><small>Betriebsverwaltung</small></div>
+        <div><strong>haviko.</strong><small>Betriebsverwaltung</small></div>
       </div>
       <p class="sidebar-label">Arbeitsbereich</p>
       <nav id="desktop-navigation" aria-label="Hauptnavigation"></nav>
@@ -158,7 +158,7 @@
         <button class="quiet" id="logout-button" type="button">Abmelden</button>
       </div>
       <footer class="sidebar-footer">
-        <span class="footer-brand"><strong>Haviko</strong> Dashboard</span>
+        <span class="footer-brand"><strong>haviko<span class="hv-dot">.</span></strong> Dashboard</span>
         <div class="footer-links">
           <a href="https://haviko.de/datenschutz">Datenschutz</a>
           <a href="https://haviko.de/impressum">Impressum</a>
@@ -197,7 +197,7 @@
     <div class="modal-shell" id="modal-shell">
       <header>
         <div>
-          <p class="eyebrow" id="modal-eyebrow">Haviko</p>
+          <p class="eyebrow" id="modal-eyebrow">haviko.</p>
           <h2 id="modal-title">Bearbeiten</h2>
         </div>
         <button class="icon-button" type="button" data-modal-action="close" aria-label="Schließen" title="Schließen">×</button>

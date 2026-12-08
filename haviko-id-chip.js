@@ -45,19 +45,19 @@
     const from = slot.dataset.from || "account";
     if (!p || !p.haviko_id) {
       if (slot.dataset.connect !== "1") return;
-      slot.innerHTML = '<a class="hvchip-connect" href="' + ID_URL + "?from=" + encodeURIComponent(from) + '" title="Mit deiner HAVIKO ID anmelden">' + svg(I.key, 15) + "HAVIKO ID</a>";
+      slot.innerHTML = '<a class="hvchip-connect" href="' + ID_URL + "?from=" + encodeURIComponent(from) + '" title="Mit deiner haviko. ID anmelden">' + svg(I.key, 15) + "haviko. ID</a>";
       return;
     }
     const ini = (String(p.display_name || p.email || "?").trim().split(/\s+/).map((w) => w[0]).join("").slice(0, 2) || "?").toUpperCase();
     const av = p.avatar_url && /^https:\/\//.test(p.avatar_url) ? '<img src="' + esc(p.avatar_url) + '" alt="">' : esc(ini);
     // HAVIKO Plus: kleines Plus-Zeichen oben rechts (Kreis mit Plus und goldenem Punkt)
     const mark = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0a7a60"/><path d="M12 7v10M7 12h10" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="18.2" cy="5.8" r="2.6" fill="#f3c969" stroke="#fff" stroke-width="1.2"/></svg>';
-    slot.innerHTML = '<div class="hvchip"><button class="hvchip-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="HAVIKO ID: ' + esc(p.display_name || "") + (p.plus ? ", HAVIKO Plus" : "") + '">' + av + "</button>" +
+    slot.innerHTML = '<div class="hvchip"><button class="hvchip-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="haviko. ID: ' + esc(p.display_name || "") + (p.plus ? ", haviko. Plus" : "") + '">' + av + "</button>" +
       (p.plus ? '<span class="hvchip-plus" aria-hidden="true">' + mark + "</span>" : "") +
       '<div class="hvchip-menu" role="menu" hidden>' +
-      '<div class="hvchip-head"><span class="hvchip-av">' + av + '</span><span><small>HAVIKO ID' + (p.plus ? " · PLUS" : "") + '</small><b>' + esc(p.display_name || "Deine HAVIKO ID") + "</b><em>" + esc(p.haviko_id) + "</em></span></div>" +
+      '<div class="hvchip-head"><span class="hvchip-av">' + av + '</span><span><small>haviko. ID' + (p.plus ? " · PLUS" : "") + '</small><b>' + esc(p.display_name || "Deine haviko. ID") + "</b><em>" + esc(p.haviko_id) + "</em></span></div>" +
       '<p class="hvchip-note">Dein persönliches Konto. Der Restaurantzugang hier bleibt davon getrennt.</p>' +
-      '<a role="menuitem" href="' + ID_URL + '">' + svg(I.user) + "HAVIKO ID verwalten</a>" +
+      '<a role="menuitem" href="' + ID_URL + '">' + svg(I.user) + "haviko. ID verwalten</a>" +
       '<a role="menuitem" href="' + ID_URL + '#apps">' + svg(I.apps) + "Verbundene Apps</a>" +
       '<a role="menuitem" href="https://workspace.haviko.de/mail">' + svg(I.mail) + "Mail</a>" +
       '<a role="menuitem" href="https://builder.haviko.de/">' + svg(I.layout) + "Website Builder</a>" +

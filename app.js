@@ -1005,7 +1005,7 @@ async function savePatch(patch, message = "Gespeichert") {
       await loadWorkspace(app.workspace.restaurantId);
       toast(
         "Daten wurden aktualisiert",
-        "Eine andere Haviko-Instanz war schneller. Der aktuelle Stand wurde neu geladen.",
+        "Eine andere haviko.-Instanz war schneller. Der aktuelle Stand wurde neu geladen.",
         "error"
       );
     } else {
@@ -1025,9 +1025,9 @@ function friendlyError(error) {
   const message = String(error?.message || "Unbekannter Fehler");
   if (message.includes("approval_required")) {
     if (String(error?.details || "").includes("second_factor")) {
-      return "Für dieses Konto ist eine zusätzliche Bestätigung aktiv. Melde dich auf login.haviko.de an und bestätige dort mit Code, Authenticator oder in der Haviko-App.";
+      return "Für dieses Konto ist eine zusätzliche Bestätigung aktiv. Melde dich auf login.haviko.de an und bestätige dort mit Code, Authenticator oder in der haviko.-App.";
     }
-    return "Dieses Konto ist auf einem anderen Gerät angemeldet. Melde dich auf login.haviko.de an und bestätige den Wechsel in der Haviko-App.";
+    return "Dieses Konto ist auf einem anderen Gerät angemeldet. Melde dich auf login.haviko.de an und bestätige den Wechsel in der haviko.-App.";
   }
   if (message.includes("Invalid restaurant credentials")) {
     return "Restaurantkennung, Name oder Passwort stimmen nicht.";
@@ -1036,7 +1036,7 @@ function friendlyError(error) {
     return "Anonyme Supabase-Anmeldung ist noch nicht aktiviert.";
   }
   if (message.includes("Failed to fetch")) {
-    return "Haviko konnte den Server nicht erreichen.";
+    return "haviko. konnte den Server nicht erreichen.";
   }
   if (message.includes("Access denied")) {
     return "Deine Rolle darf diese Aktion nicht ausführen.";
@@ -1071,7 +1071,7 @@ function toast(title, message, type = "success") {
 }
 
 function showAuth() {
-  document.title = "Anmelden | Haviko";
+  document.title = "Anmelden | haviko.";
   document.body.classList.remove("is-booting");
   $("boot-shell")?.classList.add("hidden");
   $("auth-shell").classList.remove("hidden");
@@ -1188,9 +1188,9 @@ function navigate(routeID, options = {}) {
 
 function render() {
   const route = routes.find((item) => item.id === app.route);
-  document.title = `${route?.title || "Dashboard"} | Haviko`;
+  document.title = `${route?.title || "Dashboard"} | haviko.`;
   document.body.dataset.bzRoute = app.route;
-  $("page-title").textContent = route?.title || "Haviko";
+  $("page-title").textContent = route?.title || "haviko.";
   switch (app.route) {
     case "tables": renderTables(); break;
     case "orders": renderOrders(); break;
@@ -1532,7 +1532,7 @@ function renderOverview() {
   const nextReservation = [...todayReservations]
     .filter((reservation) => dateFromSwift(reservation.time) >= now)
     .sort((a, b) => dateFromSwift(a.time) - dateFromSwift(b.time))[0];
-  const name = app.data.restaurantName || app.workspace?.restaurantName || "Haviko";
+  const name = app.data.restaurantName || app.workspace?.restaurantName || "haviko.";
   const manager = canManage();
 
   // Kennzahlen im Zeitraum
@@ -1813,7 +1813,7 @@ async function bzFillWebsiteCard(ranges, periodLabel) {
   if (!statHasSite) {
     body.innerHTML = `<div class="bz-web-empty">
       <span class="ic">${bzIcon("globe")}</span>
-      <span><b>Noch keine Haviko-Website verbunden</b><small>Mit einer Website zählt Haviko Besucher und Klicks auf Reservieren und Bestellen, ohne Cookies.</small></span>
+      <span><b>Noch keine haviko.-Website verbunden</b><small>Mit einer Website zählt haviko. Besucher und Klicks auf Reservieren und Bestellen, ohne Cookies.</small></span>
       <a class="bz-pillbtn" href="https://builder.haviko.de/" target="_blank" rel="noopener">Website erstellen</a>
       ${websiteReservations.length ? `<span class="bz-muted">${websiteReservations.length} Reservierungen über Website im Zeitraum</span>` : ""}
     </div>`;
@@ -2861,7 +2861,7 @@ function renderExtensions() {
   const percent = Number(app.ext.summary?.commission_percent ?? promo.ads_commission_percent ?? 5);
   const coupons = app.ext.coupons || [];
   $("view").innerHTML = `
-    <div class="page-tools"><div><h2>Erweiterungen</h2><p>Hinzufügen schaltet eine Funktion nur frei, es wird nichts installiert. Weitere Erweiterungen verwaltest du in der Haviko-App.</p></div></div>
+    <div class="page-tools"><div><h2>Erweiterungen</h2><p>Hinzufügen schaltet eine Funktion nur frei, es wird nichts installiert. Weitere Erweiterungen verwaltest du in der haviko.-App.</p></div></div>
     ${active.length ? `<h3 style="margin:8px 0">Aktiv</h3>${active.map((item) => card(item, true)).join("")}` : ""}
     ${others.length ? `<h3 style="margin:16px 0 8px">Verfügbar</h3>${others.map((item) => card(item, false)).join("")}` : ""}
     ${extensionActive("promotions") ? `
@@ -2887,7 +2887,7 @@ function renderExtensions() {
       <label class="check-row" style="margin-top:12px"><input type="checkbox" data-action="ext-toggle-ads" ${promo.ads_enabled ? "checked" : ""}><span>Weiter oben im Gastportal erscheinen (gekennzeichnet mit „Anzeige“)</span></label>
       <label class="field" style="max-width:220px"><span>Umkreis in km</span><input id="ext-ads-radius" type="number" min="1" max="100" value="${Number(promo.ads_radius_km || 15)}"></label>
       <button class="secondary" type="button" data-action="ext-save-ads">Umkreis speichern</button>
-      <p class="modal-note">Keine Grundgebühr. Haviko erhält ${percent} % vom Bestellwert jeder Online-Bestellung, die über deine Anzeige entsteht. Die Provision wird monatlich abgerechnet.</p>
+      <p class="modal-note">Keine Grundgebühr. haviko. erhält ${percent} % vom Bestellwert jeder Online-Bestellung, die über deine Anzeige entsteht. Die Provision wird monatlich abgerechnet.</p>
     </section>` : ""}
   `;
 }
@@ -3534,7 +3534,7 @@ function renderShifts() {
 }
 
 async function renderTeamChat() {
-  $("view").innerHTML = emptyHTML("Chat wird geladen", "Konversationen werden aus Haviko geladen.");
+  $("view").innerHTML = emptyHTML("Chat wird geladen", "Konversationen werden aus haviko. geladen.");
   try {
     // Direkt- und Gruppenchats sind eine gemeinsame Übersicht - beide Arten
     // laden und nach letzter Nachricht sortiert zusammenführen, statt sie
@@ -4017,7 +4017,7 @@ function renderAnalyticsLegacy() {
   const topProducts = Object.entries(productSales).sort((a, b) => b[1] - a[1]).slice(0, 8);
   const hasData = chart.cur.some((p) => p.value > 0);
   $("view").innerHTML = `
-    <div class="page-tools stat-tools"><div><h2>Statistiken</h2><p>Aus den synchronisierten Haviko-Vorgängen. Zeitzone: ${escapeHTML(Intl.DateTimeFormat().resolvedOptions().timeZone)}.</p></div>
+    <div class="page-tools stat-tools"><div><h2>Statistiken</h2><p>Aus den synchronisierten haviko.-Vorgängen. Zeitzone: ${escapeHTML(Intl.DateTimeFormat().resolvedOptions().timeZone)}.</p></div>
       <div class="stat-filters">
         <label>Zeitraum <select id="stat-period">${STAT_PERIODS.map(([v, l]) => `<option value="${v}" ${v === statState.period ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label>Vergleich <select id="stat-compare">${STAT_COMPARE.map(([v, l]) => `<option value="${v}" ${v === statState.compare ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -4911,8 +4911,8 @@ function scCategoryHTML(tab, range, cmpRange) {
   const metrics = SC.reg.metrics.filter((m) => m.category === tab);
   if (!metrics.length) {
     if (tab === "website") {
-      return `<div class="sc-empty">${bzIcon("globe")}<div><b>Noch keine HAVIKO-Website verbunden</b>
-        <p>Mit einer Website zählt HAVIKO Besucher, Seitenaufrufe und Klicks auf Reservieren, Bestellen und Anrufen, ohne Cookies.</p>
+      return `<div class="sc-empty">${bzIcon("globe")}<div><b>Noch keine haviko.-Website verbunden</b>
+        <p>Mit einer Website zählt haviko. Besucher, Seitenaufrufe und Klicks auf Reservieren, Bestellen und Anrufen, ohne Cookies.</p>
         <a class="primary" href="https://builder.haviko.de/" target="_blank" rel="noopener">Website erstellen</a></div></div>`;
     }
     return `<div class="sc-empty">${bzIcon("chart")}<div><b>Für diesen Bereich liegen noch keine Kennzahlen vor</b></div></div>`;
@@ -5013,7 +5013,7 @@ function scFunnelHTML(range, cmpRange, compact = false) {
   if (f.error) return `<div class="sc-error">${emptyHTML("Funnel nicht geladen", scErrorText(f.error))}</div>`;
   const data = f.data;
   if (!data.has_site) {
-    return `<div class="sc-empty">${bzIcon("funnel")}<div><b>Für den Funnel wird eine HAVIKO-Website benötigt</b>
+    return `<div class="sc-empty">${bzIcon("funnel")}<div><b>Für den Funnel wird eine haviko.-Website benötigt</b>
       <p>Der Funnel zeigt, wie viele Besucher auf Reservieren, Bestellen oder Gutscheine klicken und wie viele Reservierungen, Bestellungen und Umsatz daraus entstehen.</p>
       <a class="primary" href="https://builder.haviko.de/" target="_blank" rel="noopener">Website erstellen</a></div></div>`;
   }
@@ -5027,7 +5027,7 @@ function scFunnelHTML(range, cmpRange, compact = false) {
     <div class="section-body"><div class="sc-funnels">${blocks}</div>
     <div class="sc-facts"><span><b>${escapeHTML(scNumber(Number(data.views || 0)))}</b> Seitenaufrufe</span><span><b>${escapeHTML(scNumber(Number(data.phone_clicks || 0)))}</b> Klicks auf Anrufen</span>
       <span><b>${escapeHTML(scNumber(Number(data.app_reservations || 0)))}</b> Reservierungen über die App</span>${data.has_direct ? `<span><b>${escapeHTML(scNumber(Number(data.online_orders || 0)))}</b> Online-Bestellungen insgesamt</span><span><b>${escapeHTML(scNumber(Number(data.online_orders_cancelled || 0)))}</b> stornierte Online-Bestellungen</span>` : ""}</div>
-    <p class="sc-note">${bzIcon("info")}<span>So wird gezählt: Besucher und Klicks stammen von deinen HAVIKO-Websites und werden ohne Cookies erfasst. ${attributed ? "Bestellungen und Umsatz über die Website sind Bestellungen, die nach einem Klick auf Bestellen auf deiner Website im HAVIKO Abholshop eingehen (im selben Browser-Tab, bis zu 12 Stunden), ohne Stornos und Ablehnungen. " : ""}Reservierungen werden nicht einzelnen Besuchen zugeordnet; die letzte Stufe beim Reservieren zeigt alle Online-Reservierungen im Zeitraum. Gutscheinanfragen von der Gutscheinseite deiner Website landen in deinem Website-Postfach. Telefonische Reservierungen nach einem Klick auf Anrufen sind nicht enthalten.</span></p>
+    <p class="sc-note">${bzIcon("info")}<span>So wird gezählt: Besucher und Klicks stammen von deinen haviko.-Websites und werden ohne Cookies erfasst. ${attributed ? "Bestellungen und Umsatz über die Website sind Bestellungen, die nach einem Klick auf Bestellen auf deiner Website im haviko.-Abholshop eingehen (im selben Browser-Tab, bis zu 12 Stunden), ohne Stornos und Ablehnungen. " : ""}Reservierungen werden nicht einzelnen Besuchen zugeordnet; die letzte Stufe beim Reservieren zeigt alle Online-Reservierungen im Zeitraum. Gutscheinanfragen von der Gutscheinseite deiner Website landen in deinem Website-Postfach. Telefonische Reservierungen nach einem Klick auf Anrufen sind nicht enthalten.</span></p>
     </div></section>`;
 }
 
@@ -5382,7 +5382,7 @@ async function scOpenReport(kind) {
         <section><h2>Kennzahlen</h2><table class="sc-report-table"><thead><tr><th>Kennzahl</th><th class="num">Zeitraum</th><th class="num">${escapeHTML(cmpRange.label)}</th><th class="num">Veränderung</th><th class="num">Ziel</th></tr></thead><tbody>${rows}</tbody></table></section>
         <section class="sc-report-charts">${chartPart(mainMetric, "line")}${chartPart(second, "bar")}</section>
         ${dimTables ? `<section><h2>Aufschlüsselungen</h2><div class="sc-report-dims">${dimTables}</div></section>` : ""}
-        <footer class="sc-report-foot">Erstellt mit HAVIKO Business. Werte aus Kasse, Reservierungen, Direktbestellungen und HAVIKO-Websites, Tage in der Zeitzone ${escapeHTML(SC.reg.timezone)}. Diese Auswertung ersetzt keinen Kassenexport.</footer>
+        <footer class="sc-report-foot">Erstellt mit haviko. Business. Werte aus Kasse, Reservierungen, Direktbestellungen und haviko.-Websites, Tage in der Zeitzone ${escapeHTML(SC.reg.timezone)}. Diese Auswertung ersetzt keinen Kassenexport.</footer>
       </article>`;
     // Der Bericht ist eine Druckansicht: keine Trefferflächen für Tooltips
     host.querySelectorAll(".sc-hit, .sc-guide, .sc-detail").forEach((node) => node.remove());
@@ -5897,7 +5897,7 @@ function renderInbox() {
               <div class="activity-copy">
                 <strong>${escapeHTML(notification.title || "Mitteilung")}</strong>
                 <span>${escapeHTML(notification.message || "")}</span>
-                <span>${escapeHTML(notification.category || "Haviko")} · ${escapeHTML(recipient)}</span>
+                <span>${escapeHTML(notification.category || "haviko.")} · ${escapeHTML(recipient)}</span>
               </div>
               <span class="muted">${formatDate(notification.createdAt, { dateStyle: "medium", timeStyle: "short" })}</span>
             </article>`;
@@ -5958,7 +5958,7 @@ const SETTINGS_TABS = [
   { id: "appearance", title: "Darstellung" },
   { id: "legal", title: "Rechtliches" },
   { id: "support", title: "Hilfe-Center" },
-  { id: "about", title: "Über Haviko" },
+  { id: "about", title: "Über haviko." },
   { id: "systemStatus", title: "Systemstatus" }
 ];
 
@@ -5985,11 +5985,11 @@ function hasHavikoPlusAccess() {
 function havikoPlusStatusTitle() {
   const entitlement = app.data?.servoraPlusEntitlement;
   if (hasHavikoPlusAccess()) {
-    if (entitlement?.accessSource === "servoraPlusBetaAccess") return "Haviko+ Testzugang aktiv";
-    if (entitlement?.accessSource === "servoraPlusManualEntitlement") return "Haviko+ freigeschaltet";
-    return "Haviko+ aktiv";
+    if (entitlement?.accessSource === "servoraPlusBetaAccess") return "haviko. Plus Testzugang aktiv";
+    if (entitlement?.accessSource === "servoraPlusManualEntitlement") return "haviko. Plus freigeschaltet";
+    return "haviko. Plus aktiv";
   }
-  return "Haviko+ nicht aktiviert";
+  return "haviko. Plus nicht aktiviert";
 }
 
 function billingMonths() {
@@ -6005,7 +6005,7 @@ function billingMonths() {
       key,
       label,
       amount: hasHavikoPlusAccess() ? HAVIKO_PLUS_MONTHLY_PRICE : 0,
-      status: hasHavikoPlusAccess() ? "Haviko+" : "Free"
+      status: hasHavikoPlusAccess() ? "haviko. Plus" : "Free"
     });
     cursor.setMonth(cursor.getMonth() + 1);
   }
@@ -6013,7 +6013,7 @@ function billingMonths() {
 }
 
 function billingInvoiceNumber(month) {
-  const code = String(app.workspace?.restaurantCode || app.data?.restaurantCode || "HAVIKO").replace(/[^A-Z0-9]/gi, "").toUpperCase();
+  const code = String(app.workspace?.restaurantCode || app.data?.restaurantCode || "haviko.").replace(/[^A-Z0-9]/gi, "").toUpperCase();
   return `HAV-${code}-${month.key}`;
 }
 
@@ -6030,13 +6030,13 @@ function billingInvoiceHTML(month) {
       th:last-child, td:last-child { text-align:right; } tfoot td { font-weight:800; font-size:17px; }
       footer { position:fixed; bottom:0; left:0; right:0; border-top:1px solid #d9e1de; padding-top:10px; font-size:11px; color:#66736f; }
     </style></head><body>
-    <header><div><h1>Haviko</h1><div class="muted">Monatsabrechnung</div></div><div><strong>${invoiceNumber}</strong><br><span class="muted">${escapeHTML(month.label)}</span></div></header>
+    <header><div><h1>haviko.</h1><div class="muted">Monatsabrechnung</div></div><div><strong>${invoiceNumber}</strong><br><span class="muted">${escapeHTML(month.label)}</span></div></header>
     <section class="box"><h2>Rechnung an</h2><strong>${escapeHTML(app.data.restaurantName || app.workspace?.restaurantName || "Restaurant")}</strong><br><span class="muted">Restaurantkennung ${escapeHTML(app.workspace?.restaurantCode || app.data.restaurantCode || "–")}</span></section>
     <table><thead><tr><th>Leistung</th><th>Zeitraum</th><th>Betrag</th></tr></thead><tbody>
-      <tr><td>Haviko+ ${month.status === "Haviko+" ? "Mitgliedschaft" : "Free / kein aktives Haviko+"}</td><td>${escapeHTML(month.label)}</td><td>${formatCurrency(month.amount)}</td></tr>
+      <tr><td>haviko. Plus ${month.status === "haviko. Plus" ? "Mitgliedschaft" : "Free / kein aktives haviko. Plus"}</td><td>${escapeHTML(month.label)}</td><td>${formatCurrency(month.amount)}</td></tr>
     </tbody><tfoot><tr><td colspan="2">Gesamt</td><td>${formatCurrency(month.amount)}</td></tr></tfoot></table>
-    <p class="muted">Diese Rechnung wird aus dem gemeinsamen Haviko Konto- und Haviko+ Status erzeugt.</p>
-    <footer>Haviko · Monatsabrechnung · ${invoiceNumber}</footer></body></html>`;
+    <p class="muted">Diese Rechnung wird aus dem gemeinsamen haviko. Konto- und haviko. Plus Status erzeugt.</p>
+    <footer>haviko. · Monatsabrechnung · ${invoiceNumber}</footer></body></html>`;
 }
 
 function downloadBillingInvoice(monthKey) {
@@ -6075,7 +6075,7 @@ function settingsBillingTab() {
       <div class="section-body">
         <div class="compact-list">
           ${settingStatus("Konto erstellt", formatDate(accountCreatedDate(), { dateStyle: "long" }), true)}
-          ${settingStatus("Tarif", plusActive ? "Haviko+" : "Free", plusActive)}
+          ${settingStatus("Tarif", plusActive ? "haviko. Plus" : "Free", plusActive)}
           ${settingStatus("Monatlicher Betrag", formatCurrency(HAVIKO_PLUS_MONTHLY_PRICE), true)}
         </div>
         <table class="data-table">
@@ -6084,14 +6084,14 @@ function settingsBillingTab() {
             ${months.map((month) => `
               <tr>
                 <td><strong>${escapeHTML(month.label)}</strong></td>
-                <td><span class="badge ${month.status === "Haviko+" ? "green" : ""}">${escapeHTML(month.status)}</span></td>
+                <td><span class="badge ${month.status === "haviko. Plus" ? "green" : ""}">${escapeHTML(month.status)}</span></td>
                 <td>${formatCurrency(month.amount)}</td>
                 <td>${escapeHTML(billingInvoiceNumber(month))}</td>
                 <td><button class="row-button" type="button" data-action="download-billing-invoice" data-month="${escapeHTML(month.key)}">PDF</button></td>
               </tr>`).join("")}
           </tbody>
         </table>
-        <p class="field-hint">Die Monatsabrechnungen werden aus Kontoerstellung und Haviko+ Status erzeugt. Solange Haviko+ nicht aktiv ist, beträgt der Monatsbetrag 0,00 €.</p>
+        <p class="field-hint">Die Monatsabrechnungen werden aus Kontoerstellung und haviko. Plus Status erzeugt. Solange haviko. Plus nicht aktiv ist, beträgt der Monatsbetrag 0,00 €.</p>
       </div>
     </section>`;
 }
@@ -6261,13 +6261,13 @@ function settingsGeraeteTab() {
             }).join("")}
           </tbody>
         </table>` : emptyHTML("Noch keine Drucker", "Lege deinen ersten Bondrucker an - er lässt sich danach einer Station zuordnen.")}
-        <p class="field-hint">Bluetooth-Drucker müssen einmal in der Haviko-App gekoppelt werden; von hier aus lassen sich nur WLAN-Drucker (per IP) neu anlegen.</p>
+        <p class="field-hint">Bluetooth-Drucker müssen einmal in der haviko.-App gekoppelt werden; von hier aus lassen sich nur WLAN-Drucker (per IP) neu anlegen.</p>
       </div>
     </section>
     <section class="section">
       <header class="section-header"><h2>Geräte & Stationen</h2></header>
       <div class="section-body">
-        <p>Gerätezugänge (Kassen, digitale Stationsdisplays) werden im Team-Bereich verwaltet und ausschließlich in der Haviko-App angemeldet.</p>
+        <p>Gerätezugänge (Kassen, digitale Stationsdisplays) werden im Team-Bereich verwaltet und ausschließlich in der haviko.-App angemeldet.</p>
         <p class="field-hint">Kassen öffnen Tische und Theke. Digitale Stationsdisplays zeigen nur die Aufträge ihrer zugewiesenen Station. Stationen selbst werden unter „Stationen" verwaltet.</p>
       </div>
     </section>`;
@@ -6301,7 +6301,7 @@ function settingsNotificationsTab() {
             <label class="field"><span>Ruhezeit Beginn</span><input id="notify-quiet-start" type="time" value="${timeFromMinutes(config.quietHoursStartMinutes ?? 22 * 60)}"></label>
             <label class="field"><span>Ruhezeit Ende</span><input id="notify-quiet-end" type="time" value="${timeFromMinutes(config.quietHoursEndMinutes ?? 7 * 60)}"></label>
           </div>
-          <p class="field-hint">Push-Berechtigungen selbst werden weiterhin am Gerät erteilt. Diese Einstellungen steuern den gemeinsamen Haviko-Status für Web und App.</p>
+          <p class="field-hint">Push-Berechtigungen selbst werden weiterhin am Gerät erteilt. Diese Einstellungen steuern den gemeinsamen haviko.-Status für Web und App.</p>
           <button class="primary" type="submit">Benachrichtigungen speichern</button>
         </form>
       </div>
@@ -6354,7 +6354,7 @@ function settingsSupportTab() {
         <a class="compact-row no-icon" href="https://support.haviko.de/" target="_blank" rel="noopener">
           <div class="activity-copy"><strong>Support öffnen</strong><span>Fragen, Konto, Freischaltung und Hilfe</span></div><span class="badge">Web</span>
         </a>
-        <a class="compact-row no-icon" href="mailto:support@haviko.de?subject=Haviko%20Support%20${encodeURIComponent(app.workspace?.restaurantCode || "")}">
+        <a class="compact-row no-icon" href="mailto:support@haviko.de?subject=haviko.%20Support%20${encodeURIComponent(app.workspace?.restaurantCode || "")}">
           <div class="activity-copy"><strong>E-Mail an Support</strong><span>${escapeHTML(app.workspace?.restaurantCode || "Restaurantkennung")} mitsenden</span></div><span class="badge">Mail</span>
         </a>
         <div class="compact-row no-icon"><div class="activity-copy"><strong>Restaurantkennung</strong><span>${escapeHTML(app.workspace?.restaurantCode || "–")}</span></div><button class="row-button" type="button" data-action="copy-code">Kopieren</button></div>
@@ -6365,12 +6365,12 @@ function settingsSupportTab() {
 function settingsAboutTab() {
   return `
     <section class="section">
-      <header class="section-header"><h2>Über Haviko</h2></header>
+      <header class="section-header"><h2>Über haviko.</h2></header>
       <div class="section-body compact-list">
         ${settingStatus("Dashboard", "business.haviko.de", true)}
         ${settingStatus("Restaurant", app.data.restaurantName || app.workspace?.restaurantName || "–", true)}
         ${settingStatus("Rolle", roleTitles[app.workspace?.role] || app.workspace?.role || "–", true)}
-        ${settingStatus("Haviko+", havikoPlusStatusTitle(), hasHavikoPlusAccess())}
+        ${settingStatus("haviko. Plus", havikoPlusStatusTitle(), hasHavikoPlusAccess())}
       </div>
     </section>`;
 }
@@ -6458,7 +6458,7 @@ function renderPayments() {
       <div class="section-body">
         <div class="bz-sheet-actions">${TERMINAL_CATALOG.map(([n, d, c]) => `
           <div class="bz-sheet-action"><span class="ic">${bzIcon("card")}</span><span class="tx"><b>${escapeHTML(n)}</b><small>${escapeHTML(d)}</small></span><span class="badge">${escapeHTML(c)}</span></div>`).join("")}</div>
-        <p class="field-hint">Terminals werden einmal in der Haviko-App gekoppelt (Einstellungen, Zahlungen, Kartenterminal). Danach nutzt die Kasse sie automatisch, auch für Zahlungen, die du hier im Web aufnimmst.</p>
+        <p class="field-hint">Terminals werden einmal in der haviko.-App gekoppelt (Einstellungen, Zahlungen, Kartenterminal). Danach nutzt die Kasse sie automatisch, auch für Zahlungen, die du hier im Web aufnimmst.</p>
       </div>
     </section>
     <section class="section">
@@ -6777,7 +6777,7 @@ document.addEventListener("input", (event) => {
   if (list) list.innerHTML = bzOrderProducts();
 });
 
-function openModal({ eyebrow = "Haviko", title, body, footer = "" }) {
+function openModal({ eyebrow = "haviko.", title, body, footer = "" }) {
   $("modal").classList.remove("bz-order-modal");
   $("modal-eyebrow").textContent = eyebrow;
   $("modal-title").textContent = title;
@@ -7016,7 +7016,7 @@ function openPayment(tableID) {
             <button class="secondary" type="button" data-modal-action="pay-fill" data-id="${tableID}" data-value="${(Math.round(open * 50) / 100).toFixed(2)}">Hälfte</button>
           </div>
         </label>
-        ${bzIsVoucher(method) ? `<label class="field"><span>Gutscheincode</span><input id="pay-voucher" type="text" autocomplete="off" placeholder="z. B. HAVIKO-1234" value="${escapeHTML(draft.voucher || "")}"></label>` : ""}
+        ${bzIsVoucher(method) ? `<label class="field"><span>Gutscheincode</span><input id="pay-voucher" type="text" autocomplete="off" placeholder="z. B. haviko.-1234" value="${escapeHTML(draft.voucher || "")}"></label>` : ""}
         ${bzIsInvoice(method) ? (companies.length
           ? `<label class="field"><span>Firma</span><select id="pay-company">${companies.map((c) => `<option value="${escapeHTML(c.id)}" ${draft.company === c.id ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")}</select></label>`
           : `<div class="inline-alert"><strong>Keine Firma angelegt</strong><span>Lege Firmen für Rechnungen in der App unter Kasse an.</span></div>`) : ""}
@@ -7075,7 +7075,7 @@ async function bzSignFiscalSale({ receiptID, paymentID, items, gross, tip, metho
     return { state, remote: r, warning: body.warning || null };
   } catch (error) {
     if (error?.name === "AbortError") return { state: "pendingResponse", error: "Antwort der TSE-Signierung steht noch aus." };
-    return { state: "outageFinal", error: "TSE-Ausfall: Verbindung zu Haviko/fiskaly konnte nicht aufgebaut werden." };
+    return { state: "outageFinal", error: "TSE-Ausfall: Verbindung zu haviko. und fiskaly konnte nicht aufgebaut werden." };
   }
 }
 
@@ -7950,7 +7950,7 @@ function openMemberEditor(memberID = null) {
         ${member
           ? `<label class="field"><span>Neues Passwort (optional)</span><input id="member-password" type="password" minlength="8" autocomplete="new-password"></label>`
           : `<label class="field"><span>E-Mail</span><input id="member-email" type="email" inputmode="email" autocomplete="off" maxlength="254" required placeholder="name@beispiel.de"></label>
-             <p class="field-hint">Das Teammitglied bekommt einen Einladungscode per E-Mail und legt sein Passwort selbst fest. Dabei entsteht seine HAVIKO ID oder sein bestehendes Konto wird verbunden.</p>`}
+             <p class="field-hint">Das Teammitglied bekommt einen Einladungscode per E-Mail und legt sein Passwort selbst fest. Dabei entsteht seine haviko. ID oder sein bestehendes Konto wird verbunden.</p>`}
         <label class="field"><span>Telefon</span><input id="member-phone" type="tel" value="${escapeHTML(member?.phone || "")}"></label>
         <label class="check"><input id="member-active" type="checkbox" ${member?.isActive !== false ? "checked" : ""}><span>Zugang ist aktiv</span></label>
         <p class="field-hint">Der Name ist gleichzeitig der eindeutige Anmeldename. Groß- und Kleinschreibung werden nicht unterschieden. Passwörter werden ausschließlich als sicherer Hash gespeichert.</p>
@@ -7991,7 +7991,7 @@ async function loadMemberInviteStatus(loginName) {
     <div class="member-invite-row">
       <span class="member-invite-icon" aria-hidden="true">${bzIcon(entry.haviko_id ? "check" : "team")}</span>
       <span class="member-invite-copy">
-        <strong>${entry.haviko_id ? "Mit HAVIKO ID verbunden" : "Noch keine HAVIKO ID verbunden"}</strong>
+        <strong>${entry.haviko_id ? "Mit haviko. ID verbunden" : "Noch keine haviko. ID verbunden"}</strong>
         <small>${invitation ? escapeHTML(invitation[2]) : "Anmeldung mit Restaurant-Kennung, Benutzername und Passwort."}</small>
       </span>
       ${invitation ? `<span class="badge ${invitation[0]}">${escapeHTML(invitation[1])}</span>` : ""}
@@ -8414,7 +8414,7 @@ function openStationEditor(stationID = null) {
 
 function openAccountMenu() {
   openModal({
-    eyebrow: roleTitles[app.workspace.role] || "Haviko",
+    eyebrow: roleTitles[app.workspace.role] || "haviko.",
     title: app.data.restaurantName,
     body: `
       <div class="detail-list">
@@ -8422,7 +8422,7 @@ function openAccountMenu() {
         <div><span>Angemeldet als</span><strong>${escapeHTML(app.workspace.displayName || app.workspace.username)}</strong></div>
         <div><span>Anmeldename</span><strong>${escapeHTML(app.workspace.username)}</strong></div>
       </div>
-      <p class="modal-note">Geräte- und Druckerzugänge werden aus Sicherheitsgründen ausschließlich in der Haviko App verwendet.</p>`,
+      <p class="modal-note">Geräte- und Druckerzugänge werden aus Sicherheitsgründen ausschließlich in der haviko.-App verwendet.</p>`,
     footer: `
       <button class="secondary" type="button" data-modal-action="copy-code">Kennung kopieren</button>
       <button class="secondary" type="button" data-modal-action="edit-name">Namen ändern</button>
@@ -8433,7 +8433,7 @@ function openAccountMenu() {
 
 function openEditProfileName() {
   openModal({
-    eyebrow: roleTitles[app.workspace.role] || "Haviko",
+    eyebrow: roleTitles[app.workspace.role] || "haviko.",
     title: "Namen ändern",
     body: `
       <form id="edit-name-form">
@@ -8479,7 +8479,7 @@ async function saveProfileName() {
 
 function openChangePassword() {
   openModal({
-    eyebrow: roleTitles[app.workspace.role] || "Haviko",
+    eyebrow: roleTitles[app.workspace.role] || "haviko.",
     title: "Passwort ändern",
     body: `
       <form id="change-password-form">
@@ -8964,7 +8964,7 @@ async function login(event) {
     );
     if (isDeviceAccess) {
       await logout();
-      throw new Error("Gerätezugänge können sich nur in der Haviko-App anmelden.");
+      throw new Error("Gerätezugänge können sich nur in der haviko.-App anmelden.");
     }
   } catch (caught) {
     error.textContent = friendlyError(caught);
@@ -9030,7 +9030,7 @@ async function logout() {
 
 function switchAuth(mode) {
   const loginMode = mode === "login";
-  document.title = loginMode ? "Anmelden | Haviko" : "Restaurant erstellen | Haviko";
+  document.title = loginMode ? "Anmelden | haviko." : "Restaurant erstellen | haviko.";
   $("login-form").classList.toggle("hidden", !loginMode);
   $("register-form").classList.toggle("hidden", loginMode);
   $("login-tab").classList.toggle("selected", loginMode);
@@ -9195,7 +9195,7 @@ async function checkMaintenanceMode() {
   } catch {
     if (navigator.onLine) {
       const banner = $("offline-banner");
-      banner.textContent = "Haviko-Backend nicht erreichbar - Änderungen bitte erst nach Wiederverbindung ausführen.";
+      banner.textContent = "haviko.-Backend nicht erreichbar - Änderungen bitte erst nach Wiederverbindung ausführen.";
       banner.classList.remove("hidden");
       setSyncState("error", "Backend nicht erreichbar");
     }
