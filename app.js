@@ -432,8 +432,16 @@ async function parseResponse(response) {
   return value;
 }
 
+// Öffentliche Abfragen (auch ohne Anmeldung freigegeben, z. B. Wartungsstatus beim Laden der Seite, Schritt 1 der
+// Anmeldung, Dublettenprüfung): legen nie ein anonymes Konto an. Eine vorhandene Anmeldung wird mitgeschickt.
+const PUBLIC_RPCS = new Set([
+  "get_system_status", "get_current_legal_bundle", "get_team_member_login_requirement",
+  "get_team_member_login_methods", "find_matching_active_restaurant", "is_email_available"
+]);
+
 async function rpc(name, parameters = {}) {
-  await ensureSession();
+  if (!PUBLIC_RPCS.has(name)) await ensureSession();
+  else if (app.session || readStoredSession()) await ensureSession({ anonymous: false }).catch(() => null);
   const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
     method: "POST",
     headers: authHeaders(),
@@ -563,7 +571,7 @@ async function refreshSession(refreshToken) {
   return session;
 }
 
-async function ensureSession() {
+async function ensureSession({ anonymous = !IS_DASHBOARD_HOST } = {}) {
   if (!app.session) {
     app.session = readStoredSession();
   }
@@ -587,6 +595,9 @@ async function ensureSession() {
       clearSession();
     }
   }
+  // Anonymes Konto nur, wo es gebraucht wird (Anmeldung, Registrierung, Freigabe, Passwort zurücksetzen),
+  // nie beim Laden der Seite und nie im Dashboard.
+  if (!anonymous) throw new Error("Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.");
   return createAnonymousSession();
 }
 
@@ -8971,7 +8982,7 @@ async function login(event) {
   button.disabled = true;
   button.textContent = "Anmeldung läuft …";
   try {
-    await ensureSession();
+    await ensureSession({ anonymous: true });
     const rows = await rpc("claim_restaurant_access", {
       p_restaurant_code: $("login-code").value.trim().toUpperCase(),
       p_member_username: $("login-username").value.trim(),
@@ -9013,7 +9024,7 @@ async function register(event) {
   button.disabled = true;
   button.textContent = "Restaurant wird erstellt …";
   try {
-    await ensureSession();
+    await ensureSession({ anonymous: true });
     const rows = await rpc("create_restaurant_account", {
       p_restaurant_name: $("register-name").value.trim(),
       p_restaurant_type: $("register-type").value,
@@ -9102,7 +9113,7 @@ async function start() {
       return;
     }
     app.session = stored;
-    await ensureSession();
+    await ensureSession({ anonymous: false });
     await loadWorkspace(readLastRestaurant());
     await flushQueuedMutations();
     redirectToDashboardIfOnLoginHost();
