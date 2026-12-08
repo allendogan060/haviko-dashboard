@@ -244,7 +244,7 @@ function init() {
     if (!s?.signed_in || s.limit == null) { quota.textContent = ""; return; }
     // Kontingent nach Aufwand: Prozent des Tageskontingents (lange Antworten und Fotos zählen mehr)
     const pct = Math.max(0, Math.min(100, Math.round(Number(s.percent ?? s.used) || 0)));
-    quota.textContent = s.global_full ? "Haviki ist heute sehr gefragt. Morgen bin ich wieder für dich da." : `${pct} % deines Tageskontingents genutzt${s.plus ? " (haviko. Plus)" : ""}.`;
+    quota.textContent = s.global_full ? "Haviki ist heute sehr gefragt. Morgen bin ich wieder für dich da." : `${pct} % deines Tageskontingents genutzt. ${s.plus ? "haviko. Plus: +100 % Kontingent." : "Mit haviko. Plus +100 % Kontingent."}`;
     note.textContent = pct >= 85 && pct < 100 ? `${pct} % deines Tageskontingents genutzt. Haviki ist eine KI und kann sich irren.` : "Haviki ist eine KI und kann sich irren. Prüfe wichtige Angaben.";
   }
 
