@@ -3,7 +3,8 @@
 //   mode "api":    HAVIKO Apps (docs.haviko.de usw.). Anfragen an /api/haviki/* auf derselben Adresse (Worker, src/haviki-api.js);
 //                  die Seite sieht kein Token, die Content-Security-Policy bleibt bei connect-src 'self'.
 //   mode "direct": Studio, HAVIKO ID, Business-Web. Token aus dem gemeinsamen Cookie der HAVIKO ID (haviko_id_session),
-//                  bei Bedarf erneuert (wie haviko-id-chip.js), Aufrufe direkt an Supabase (RPC und Function haviko-chat).
+//                  bei Bedarf über den Sitzungsdienst id.haviko.de/session erneuert (Refresh-Token im HttpOnly-Cookie, wie
+//                  haviko-id-chip.js; nicht erreichbar: wie bisher selbst), Aufrufe direkt an Supabase (RPC und Function haviko-chat).
 // Ohne Anmeldung: status() liefert { signed_in: false }, KI-Aufrufe finden nicht statt.
 const SUPABASE = "https://dlapwemckfhxklytbqkk.supabase.co";
 const KEY = "sb_publishable_VeeQLARNn-sULZ4snvp3HA_Hd78H5RN";
@@ -42,7 +43,18 @@ const OFFLINE = "Keine Verbindung. Bitte prüfe dein Internet und versuche es er
 /* ---------- Sitzung (direct) ---------- */
 function readCookie() {
   const hit = document.cookie.split(";").map((v) => v.trim()).find((v) => v.startsWith(COOKIE + "="));
-  try { const s = hit ? JSON.parse(decodeURIComponent(hit.slice(COOKIE.length + 1))) : null; return s && s.refresh_token ? s : null; } catch { return null; }
+  try { const s = hit ? JSON.parse(decodeURIComponent(hit.slice(COOKIE.length + 1))) : null; return s && (s.access_token || s.refresh_token) ? s : null; } catch { return null; }
+}
+// Sitzungsdienst (08.12.2026): einfache Anfrage (text/plain), also ohne CORS-Vorabfrage; auf studio/id unter derselben Adresse.
+// null = nicht erreichbar oder nicht auf haviko.de
+async function serviceToken() {
+  if (location.protocol !== "https:" || !/\.haviko\.de$/.test(location.hostname)) return null;
+  const url = ["studio.haviko.de", "id.haviko.de"].includes(location.hostname) ? "/session/token" : "https://id.haviko.de/session/token";
+  try {
+    const r = await fetch(url, { method: "POST", credentials: "include", headers: { "Content-Type": "text/plain" }, body: '{"kind":"id"}' });
+    const v = await r.json().catch(() => null);
+    return v ? { status: r.status, v } : null;
+  } catch { return null; }
 }
 function writeCookie(s) {
   const dom = /\.haviko\.de$/.test(location.hostname) ? "; Domain=.haviko.de" : "";
@@ -55,6 +67,9 @@ async function idToken() {
   if (s.access_token && s.expires_at && s.expires_at * 1000 - Date.now() > 60000) return s.access_token;
   if (!refreshing) {
     refreshing = (async () => {
+      const api = await serviceToken();
+      if (api?.status === 200 && api.v?.access_token) return api.v.access_token;
+      if (api?.status === 401 || !s.refresh_token) return null;
       const r = await fetch(`${SUPABASE}/auth/v1/token?grant_type=refresh_token`, { method: "POST", headers: { apikey: KEY, "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: s.refresh_token }) });
       if (!r.ok) {
         // Eine andere Seite hat inzwischen erneuert: deren Cookie nehmen
