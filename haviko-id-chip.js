@@ -13,7 +13,8 @@
     apps: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/>',
     layout: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>',
     bag: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/>',
-    key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>'
+    key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
+    mail: '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 7 9 6 9-6"/>'
   };
   function readCookie() {
     const hit = document.cookie.split(";").map((v) => v.trim()).find((v) => v.startsWith(COOKIE + "="));
@@ -51,6 +52,7 @@
       '<p class="hvchip-note">Dein persönliches Konto. Der Restaurantzugang hier bleibt davon getrennt.</p>' +
       '<a role="menuitem" href="' + ID_URL + '">' + svg(I.user) + "HAVIKO ID verwalten</a>" +
       '<a role="menuitem" href="' + ID_URL + '#apps">' + svg(I.apps) + "Verbundene Apps</a>" +
+      '<a role="menuitem" href="https://workspace.haviko.de/mail">' + svg(I.mail) + "Mail</a>" +
       '<a role="menuitem" href="https://builder.haviko.de/">' + svg(I.layout) + "Website Builder</a>" +
       '<a role="menuitem" href="https://gastportal.haviko.de/">' + svg(I.bag) + "Gastportal</a></div></div>";
     const btn = slot.querySelector(".hvchip-btn"), menu = slot.querySelector(".hvchip-menu");
