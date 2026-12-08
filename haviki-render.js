@@ -1,9 +1,10 @@
 // Haviki: sichere Darstellung von Antworten (08.12.2026).
 // Text mit Markdown-Teilmenge (fett, kursiv, Code, Listen, Überschriften, Tabellen, Links) und Formen aus ```haviki-Blöcken:
-// steps, checklist, table, cards, chart (Balken/Linie), diagram (Ablauf als SVG), form, timeline/plan.
+// steps, checklist, table, cards, chart (Balken/Linie), kpi (Kennzahlen), diagram (Ablauf als SVG), frame (Layout-Skizze),
+// form, timeline/plan. Codeblöcke mit Knopf zum Kopieren. Beim Streamen wird ein noch offener Block als Platzhalter gezeigt.
 // Nur DOM-APIs und textContent. Niemals innerHTML mit Modell- oder Nutzertext. Ungültige Blöcke werden still als Text gezeigt.
 // Wiederverwendbar: der Assistent unten rechts (haviki.js) und die Haviki-App (ai.haviko.de) nutzen dieselbe Datei.
-//   renderMessage(text, { onForm(text) }) -> DocumentFragment
+//   renderMessage(text, { onForm(text), streaming }) -> DocumentFragment
 //   messageText(text) -> Klartext (Kopieren, Vorlesen)
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -288,6 +289,47 @@ const BLOCKS = {
     box.append(ol); return box;
   }
 };
+// Kennzahlen als Karten: Wert, Veränderung mit Richtung, kurze Notiz
+BLOCKS.kpi = (b) => {
+  const items = list(b.items, 8).filter((x) => x && typeof x === "object" && str(x.label) && str(x.value, 40));
+  if (!items.length) return null;
+  const box = frame(b, "hvk-kpi");
+  const grid = el("div", "hvk-kgrid");
+  items.forEach((it) => {
+    const c = el("div", "hvk-k");
+    c.append(el("span", "hvk-kl", str(it.label, 60)), el("b", "hvk-kv", str(it.value, 40)));
+    const ch = str(it.change, 30);
+    if (ch) { const t = ["up", "down", "flat"].includes(it.trend) ? it.trend : /^[+]/.test(ch) ? "up" : /^[-−]/.test(ch) ? "down" : "flat"; c.append(el("span", `hvk-kc hvk-k-${t}`, `${t === "up" ? "▲ " : t === "down" ? "▼ " : ""}${ch}`)); }
+    const n = str(it.note, 120); if (n) c.append(el("span", "hvk-kn", n));
+    grid.append(c);
+  });
+  box.append(grid); return box;
+};
+// Layout-Skizze (Wireframe): Abschnitte von oben nach unten in einem Geräterahmen, nur graue Flächen und Beschriftungen
+const FRAME_KINDS = { header: "Kopfzeile", hero: "Startbereich", text: "Text", image: "Bild", cards: "Karten", gallery: "Galerie", menu: "Speisekarte", form: "Formular", button: "Knopf", map: "Karte", footer: "Fußzeile" };
+BLOCKS.frame = (b) => {
+  const secs = list(b.sections, 10).filter((x) => x && typeof x === "object" && Object.prototype.hasOwnProperty.call(FRAME_KINDS, x.kind));
+  if (!secs.length) return null;
+  const box = frame(b, "hvk-frame");
+  const dev = el("div", `hvk-fdev hvk-fdev-${b.device === "mobile" ? "mobile" : "desktop"}`);
+  const bar = el("div", "hvk-fbar"); bar.append(el("i"), el("i"), el("i")); dev.append(bar);
+  const lines = (n) => { const w = el("div", "hvk-flines"); for (let i = 0; i < n; i++) w.append(el("i")); return w; };
+  secs.forEach((x) => {
+    const sec = el("div", `hvk-fs hvk-fs-${x.kind}`);
+    sec.append(el("span", "hvk-fk", FRAME_KINDS[x.kind]));
+    const title = str(x.title, 80), text = str(x.text, 160), button = str(x.button, 30), items = list(x.items, 6).map((i) => str(i, 40)).filter(Boolean);
+    if (x.kind === "header") { const h = el("div", "hvk-fhead"); h.append(el("b", null, title || "Logo")); const nv = el("div", "hvk-fnav"); (items.length ? items : ["Start", "Über uns", "Kontakt"]).forEach((i) => nv.append(el("span", null, i))); h.append(nv); sec.append(h); }
+    else if (x.kind === "image" || x.kind === "map") { const ph = el("div", "hvk-fimg"); ph.append(el("span", null, title || FRAME_KINDS[x.kind])); sec.append(ph); }
+    else if (x.kind === "cards" || x.kind === "gallery") { const g = el("div", `hvk-fgrid${x.kind === "gallery" ? " is-gallery" : ""}`); (items.length ? items : ["", "", ""]).slice(0, 6).forEach((i) => { const c = el("div", "hvk-fcard"); if (x.kind === "cards") c.append(el("i", "hvk-fthumb")); if (i) c.append(el("span", null, i)); g.append(c); }); if (title) sec.append(el("b", "hvk-ft", title)); sec.append(g); }
+    else if (x.kind === "menu") { if (title) sec.append(el("b", "hvk-ft", title)); (items.length ? items : ["Gericht", "Gericht", "Gericht"]).forEach((i) => { const r = el("div", "hvk-fmenu"); r.append(el("span", null, i), el("i")); sec.append(r); }); }
+    else if (x.kind === "form") { if (title) sec.append(el("b", "hvk-ft", title)); (items.length ? items : ["Name", "E-Mail", "Nachricht"]).forEach((i) => { const f = el("div", "hvk-ffield"); f.append(el("span", null, i)); sec.append(f); }); sec.append(el("span", "hvk-fbtn", button || "Senden")); }
+    else if (x.kind === "footer") { sec.append(el("span", "hvk-ffoot", title || text || items.join(" · ") || "Impressum · Datenschutz")); }
+    else { if (title) sec.append(el("b", x.kind === "hero" ? "hvk-fhero" : "hvk-ft", title)); if (text) sec.append(el("p", "hvk-fp", text)); else if (x.kind === "text" || x.kind === "hero") sec.append(lines(x.kind === "hero" ? 2 : 3)); if (button || x.kind === "button") sec.append(el("span", "hvk-fbtn", button || title || "Mehr erfahren")); }
+    dev.append(sec);
+  });
+  box.append(dev); return box;
+};
+BLOCKS.wireframe = BLOCKS.frame;
 BLOCKS.plan = BLOCKS.timeline;
 BLOCKS.flow = BLOCKS.diagram;
 BLOCKS.list = BLOCKS.checklist;
@@ -310,6 +352,18 @@ export function renderBlock(raw, ctx) {
   return text ? textBlocks(text, ctx) : document.createDocumentFragment();
 }
 
+/* ---------- Code mit Kopierknopf ---------- */
+function codeBlock(code, lang) {
+  const wrap = el("div", "hvk-code");
+  const head = el("div", "hvk-codeh");
+  head.append(el("span", null, str(lang, 20) || "Code"));
+  const b = el("button", "hvk-codecp", "Kopieren"); b.type = "button"; b.setAttribute("aria-label", "Code kopieren");
+  b.addEventListener("click", async () => { try { await navigator.clipboard.writeText(code); b.textContent = "Kopiert"; setTimeout(() => { b.textContent = "Kopieren"; }, 1500); } catch { /* gesperrt */ } });
+  head.append(b);
+  const pre = el("pre", "hvk-pre"); pre.append(el("code", null, code));
+  wrap.append(head, pre); return wrap;
+}
+
 /* ---------- Markdown-Teilmenge ---------- */
 function textBlocks(text, ctx) {
   const frag = document.createDocumentFragment();
@@ -325,7 +379,7 @@ function textBlocks(text, ctx) {
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i++]);
       i++;
       if (fence[1].toLowerCase() === "haviki" || fence[1].toLowerCase() === "json" && /"type"\s*:/.test(body.join(""))) frag.append(renderBlock(body.join("\n"), ctx));
-      else { const pre = el("pre", "hvk-pre"); pre.append(el("code", null, body.join("\n"))); frag.append(pre); }
+      else frag.append(codeBlock(body.join("\n"), fence[1]));
       continue;
     }
     if (!line.trim()) { i++; continue; }
@@ -366,7 +420,21 @@ function textBlocks(text, ctx) {
 }
 
 export function renderMessage(text, ctx = {}) {
-  return textBlocks(String(text ?? "").slice(0, 20000), ctx);
+  let t = String(text ?? "").slice(0, 20000);
+  if (ctx.streaming) {
+    // Noch offener Codeblock: Formen erst zeigen, wenn sie vollständig sind
+    const fences = [...t.matchAll(/^\s*```\s*([\w-]*)\s*$/gm)];
+    if (fences.length % 2 === 1) {
+      const last = fences[fences.length - 1];
+      if (/^(haviki|json)$/i.test(last[1])) {
+        const frag = textBlocks(t.slice(0, last.index), ctx);
+        const ph = el("div", "hvk-b hvk-pending"); ph.append(el("span", null, "Haviki zeichnet ...")); frag.append(ph);
+        return frag;
+      }
+      t += "\n```";
+    }
+  }
+  return textBlocks(t, ctx);
 }
 
 /* ---------- Klartext ---------- */
@@ -380,6 +448,8 @@ function blockText(b) {
   });
   if (Array.isArray(b.columns)) { out.push(list(b.columns, 8).map((c) => str(c, 80)).join(" | ")); list(b.rows, 30).forEach((r) => Array.isArray(r) && out.push(r.map((c) => str(c, 200)).join(" | "))); }
   if (Array.isArray(b.series)) list(b.series, 2).forEach((s) => out.push(`${str(s?.name, 40) || "Werte"}: ${list(s?.values, 16).map((v, i) => `${str(list(b.labels, 16)[i], 24) || i + 1} ${v}`).join(", ")}`));
+  if (Array.isArray(b.sections)) list(b.sections, 10).forEach((x) => x && typeof x === "object" && out.push(`- ${FRAME_KINDS[x.kind] || "Abschnitt"}${str(x.title) ? ": " + str(x.title, 80) : ""}`));
+  if (b.type === "kpi") { out.length = str(b.title) ? 1 : 0; list(b.items, 8).forEach((it) => it && out.push(`- ${str(it.label, 60)}: ${str(it.value, 40)}${str(it.change) ? ` (${str(it.change, 30)})` : ""}`)); }
   if (Array.isArray(b.nodes)) out.push(list(b.nodes, 14).map((nd) => str(nd?.label, 80)).filter(Boolean).join(" → "));
   if (Array.isArray(b.fields)) list(b.fields, 8).forEach((f) => str(f?.label) && out.push(`- ${str(f.label, 120)}`));
   return out.join("\n");

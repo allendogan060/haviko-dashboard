@@ -6,8 +6,8 @@
 // Parameter: m=api|direct (Verbindung), t=auto|light (dunkel nur bei auto und dunklem System), app=Schlüssel (sonst aus der Seite).
 // Nicht auf Anmeldeseiten, im Website Builder, im Admin und auf öffentlichen Restaurant-Websites.
 // Sicherheit: Modell- und Nutzertext nur über textContent/DOM (haviki-render.js). innerHTML nur für feste SVG-Symbole unten.
-import { createHavikiClient, APP_WORK, appName, appUrl, loginUrl } from "./haviki-core.js?v=2";
-import { renderMessage, messageText } from "./haviki-render.js?v=2";
+import { createHavikiClient, APP_WORK, appName, appUrl, loginUrl } from "./haviki-core.js?v=3";
+import { renderMessage, messageText } from "./haviki-render.js?v=3";
 
 const P = new URL(import.meta.url).searchParams;
 const MODE = P.get("m") === "direct" ? "direct" : "api";
@@ -103,11 +103,11 @@ const FOR_APP = {
   slides: [{ icon: "plan", title: "Präsentation gliedern", text: "Folie für Folie", send: "Hilf mir, eine Präsentation zu gliedern. Frag mich zuerst mit einem Formular nach Thema, Publikum und Dauer." }],
   notes: [{ icon: "check", title: "Notizen in Aufgaben", text: "Als abhakbare Liste", fill: "Mach aus diesen Notizen eine Checkliste:\n\n", doc: true }],
   tasks: [{ icon: "plan", title: "Woche planen", text: "Aufgaben sinnvoll verteilen", send: "Hilf mir, meine Woche zu planen. Frag mich mit einem Formular nach meinen wichtigsten Aufgaben und Terminen und zeig danach einen Zeitplan." }],
-  studio: [{ icon: "grid", title: "Welche App passt?", text: "Die richtige HAVIKO App finden", send: "Welche HAVIKO App passt zu meinem Vorhaben? Frag mich kurz mit einem Formular danach." }],
-  account: [{ icon: "grid", title: "Welche App passt?", text: "Die richtige HAVIKO App finden", send: "Welche HAVIKO App passt zu meinem Vorhaben? Frag mich kurz mit einem Formular danach." }]
+  studio: [{ icon: "grid", title: "Welche App passt?", text: "Die richtige haviko. App finden", send: "Welche haviko. App passt zu meinem Vorhaben? Frag mich kurz mit einem Formular danach." }],
+  account: [{ icon: "grid", title: "Welche App passt?", text: "Die richtige haviko. App finden", send: "Welche haviko. App passt zu meinem Vorhaben? Frag mich kurz mit einem Formular danach." }]
 };
 function templates() {
-  const own = FOR_APP[APP] || [{ icon: "grid", title: `${appName(APP)} nutzen`, text: "Schritt für Schritt erklärt", send: `Erklär mir in Schritten, wie ich HAVIKO ${appName(APP)} am besten nutze.` }];
+  const own = FOR_APP[APP] || [{ icon: "grid", title: `${appName(APP)} nutzen`, text: "Schritt für Schritt erklärt", send: `Erklär mir in Schritten, wie ich haviko. ${appName(APP)} am besten nutze.` }];
   const general = GENERAL.filter((g) => !(APP !== "business" && g.title === "Speisekarte texten" && own.length > 2));
   return [...own, ...general].slice(0, 8);
 }
@@ -181,7 +181,7 @@ function init() {
   const head = el("header", "hvk-head");
   const htxt = el("div", "hvk-ht");
   const h2 = el("h2", null, "Haviki"); h2.id = "hvk-title";
-  htxt.append(h2, el("span", "hvk-sub", "KI-Assistent von HAVIKO"));
+  htxt.append(h2, el("span", "hvk-sub", "KI-Assistent von haviko."));
   const bBack = btn("hvk-hb hvk-back", "Zurück", "back"); bBack.hidden = true;
   const bHist = btn("hvk-hb", "Letzte Chats", "history");
   const bNew = btn("hvk-hb", "Neuer Chat", "newchat");
@@ -242,17 +242,18 @@ function init() {
   function renderQuota() {
     const s = state.status;
     if (!s?.signed_in || s.limit == null) { quota.textContent = ""; return; }
-    quota.textContent = `Heute ${s.used} von ${s.limit} Nachrichten genutzt${s.plus ? " (HAVIKO Plus)" : ""}.`;
-    const left = Math.max(0, Number(s.limit) - Number(s.used));
-    note.textContent = left <= 5 ? `Noch ${left} ${left === 1 ? "Nachricht" : "Nachrichten"} heute. Haviki ist eine KI und kann sich irren.` : "Haviki ist eine KI und kann sich irren. Prüfe wichtige Angaben.";
+    // Kontingent nach Aufwand: Prozent des Tageskontingents (lange Antworten und Fotos zählen mehr)
+    const pct = Math.max(0, Math.min(100, Math.round(Number(s.percent ?? s.used) || 0)));
+    quota.textContent = s.global_full ? "Haviki ist heute sehr gefragt. Morgen bin ich wieder für dich da." : `${pct} % deines Tageskontingents genutzt${s.plus ? " (haviko. Plus)" : ""}.`;
+    note.textContent = pct >= 85 && pct < 100 ? `${pct} % deines Tageskontingents genutzt. Haviki ist eine KI und kann sich irren.` : "Haviki ist eine KI und kann sich irren. Prüfe wichtige Angaben.";
   }
 
   function renderSign() {
     vSign.replaceChildren();
     const box = el("div", "hvk-signbox");
     box.append(avatar("hvk-av-big"), el("h3", null, "Hallo, ich bin Haviki."),
-      el("p", null, "Melde dich mit deiner HAVIKO ID an, dann helfe ich dir beim Schreiben, Planen und Organisieren. Deine Chats findest du in allen HAVIKO Apps wieder."));
-    const a = el("a", "hvk-primary"); a.href = loginUrl(); a.append(ic("user"), el("span", null, "Mit HAVIKO ID anmelden"));
+      el("p", null, "Melde dich mit deiner haviko. ID an, dann helfe ich dir beim Schreiben, Planen und Organisieren. Deine Chats findest du in allen haviko.-Apps wieder."));
+    const a = el("a", "hvk-primary"); a.href = loginUrl(); a.append(ic("user"), el("span", null, "Mit haviko. ID anmelden"));
     box.append(a); vSign.append(box);
   }
 
@@ -264,7 +265,7 @@ function init() {
     vStart.append(hello);
     if (s.top_app && s.top_app !== APP && APP_WORK[s.top_app]) {
       const go = el("a", "hvk-continue"); go.href = appUrl(s.top_app);
-      go.append(ic("arrow"), el("span", null, `Weiter an ${APP_WORK[s.top_app]} arbeiten`), el("em", null, `HAVIKO ${appName(s.top_app)}`));
+      go.append(ic("arrow"), el("span", null, `Weiter an ${APP_WORK[s.top_app]} arbeiten`), el("em", null, `haviko. ${appName(s.top_app)}`));
       vStart.append(go);
     }
     vStart.append(el("p", "hvk-label", "Vorlagen"));
@@ -346,7 +347,7 @@ function init() {
     try { items = await client.threads(); } catch (e) { listBox.replaceChildren(el("p", "hvk-empty", e.message)); listBox.removeAttribute("aria-busy"); return; }
     listBox.removeAttribute("aria-busy");
     listBox.replaceChildren();
-    if (!items.length) { listBox.append(el("p", "hvk-empty", "Noch keine Chats. Frag Haviki etwas, dann erscheint dein Verlauf hier, in allen HAVIKO Apps.")); return; }
+    if (!items.length) { listBox.append(el("p", "hvk-empty", "Noch keine Chats. Frag Haviki etwas, dann erscheint dein Verlauf hier, in allen haviko.-Apps.")); return; }
     items.forEach((t) => {
       const row = el("div", `hvk-hrow${t.id === state.thread ? " is-current" : ""}`);
       const open = el("button", "hvk-hopen"); open.type = "button";
@@ -407,7 +408,7 @@ function init() {
       dots.remove();
       state.thread = r.threadId || state.thread; LS.set("current", state.thread);
       state.messages.push({ role: "assistant", content: r.reply });
-      if (state.status && r.used != null) { state.status.used = r.used; state.status.limit = r.limit; renderQuota(); }
+      if (state.status && (r.percent ?? r.used) != null) { state.status.percent = r.percent ?? r.used; state.status.used = state.status.percent; state.status.limit = 100; renderQuota(); }
       msgAssistant(r.reply, { animate: true });
       sr.textContent = `Haviki: ${messageText(r.reply).slice(0, 600)}`;
       bing();

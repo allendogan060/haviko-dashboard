@@ -256,3 +256,45 @@
   .hvk-body { scroll-behavior: auto; }
 }
 @media print { .hvk-root { display: none !important; } }
+
+/* Teil 3 (08.12.2026): Code mit Kopierknopf, Kennzahlen, Layout-Skizze, Platzhalter beim Streamen */
+.hvk-code { border-radius: 12px; overflow: hidden; background: #13201b; }
+.hvk-codeh { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px; color: #9fb0a8; font-size: 12px; border-bottom: 1px solid #22322b; }
+.hvk-codecp { color: #e3ebe6; font-size: 12px; font-weight: 650; padding: 4px 10px; border-radius: 8px; }
+.hvk-codecp:hover { background: #22322b; }
+.hvk-code .hvk-pre { border-radius: 0; }
+.hvk-kgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+.hvk-k { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 12px; background: var(--hvk-soft); }
+.hvk-kl { font-size: 12.5px; color: var(--hvk-muted); }
+.hvk-kv { font-size: 20px; font-weight: 800; color: var(--hvk-ink); letter-spacing: -.01em; }
+.hvk-kc { font-size: 12.5px; font-weight: 700; color: var(--hvk-muted); }
+.hvk-k-up { color: var(--hvk-green); } .hvk-k-down { color: var(--hvk-danger); }
+.hvk-kn { font-size: 12px; color: var(--hvk-muted); }
+.hvk-fdev { border: 1.5px solid var(--hvk-line); border-radius: 12px; overflow: hidden; background: var(--hvk-bg); display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; }
+.hvk-fdev-mobile { max-width: 260px; margin: 0 auto; border-radius: 22px; }
+.hvk-fbar { display: flex; gap: 4px; padding: 7px 10px; background: var(--hvk-card); border-bottom: 1px solid var(--hvk-line); }
+.hvk-fbar i { width: 7px; height: 7px; border-radius: 50%; background: var(--hvk-line); }
+.hvk-fs { position: relative; margin: 0 8px; padding: 18px 10px 10px; border: 1.5px dashed var(--hvk-line); border-radius: 9px; display: flex; flex-direction: column; gap: 6px; }
+.hvk-fk { position: absolute; top: 3px; left: 8px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--hvk-muted); }
+.hvk-fhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hvk-fnav { display: flex; gap: 8px; font-size: 11.5px; color: var(--hvk-muted); flex-wrap: wrap; }
+.hvk-fhero { font-size: 17px; font-weight: 800; }
+.hvk-ft { font-size: 13.5px; }
+.hvk-fp { margin: 0; font-size: 12.5px; color: var(--hvk-muted); }
+.hvk-flines { display: flex; flex-direction: column; gap: 5px; }
+.hvk-flines i { height: 7px; border-radius: 4px; background: var(--hvk-line); }
+.hvk-flines i:last-child { width: 60%; }
+.hvk-fimg { height: 74px; border-radius: 7px; background: repeating-linear-gradient(45deg, var(--hvk-soft), var(--hvk-soft) 8px, var(--hvk-card) 8px, var(--hvk-card) 16px); display: grid; place-items: center; font-size: 12px; color: var(--hvk-muted); }
+.hvk-fgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.hvk-fdev-mobile .hvk-fgrid { grid-template-columns: 1fr 1fr; }
+.hvk-fcard { min-height: 44px; border-radius: 7px; background: var(--hvk-card); border: 1px solid var(--hvk-line); padding: 5px; font-size: 11px; display: flex; flex-direction: column; gap: 4px; }
+.hvk-fgrid.is-gallery .hvk-fcard { background: var(--hvk-soft); min-height: 52px; }
+.hvk-fthumb { display: block; height: 22px; border-radius: 4px; background: var(--hvk-soft); }
+.hvk-fmenu { display: flex; justify-content: space-between; align-items: center; font-size: 12px; border-bottom: 1px dotted var(--hvk-line); padding-bottom: 3px; }
+.hvk-fmenu i { width: 34px; height: 7px; border-radius: 4px; background: var(--hvk-line); }
+.hvk-ffield { height: 24px; border: 1px solid var(--hvk-line); border-radius: 6px; background: var(--hvk-card); font-size: 11px; color: var(--hvk-muted); padding: 4px 7px; }
+.hvk-fbtn { align-self: flex-start; padding: 5px 12px; border-radius: 999px; background: var(--hvk-green); color: #fff; font-size: 12px; font-weight: 700; }
+.hvk-ffoot { font-size: 11.5px; color: var(--hvk-muted); }
+.hvk-pending { color: var(--hvk-muted); font-size: 13.5px; animation: hvk-pulse 1.4s ease-in-out infinite; }
+@keyframes hvk-pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .hvk-pending { animation: none; } }
