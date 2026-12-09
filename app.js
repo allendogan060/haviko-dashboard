@@ -1,3 +1,4 @@
+import { illustration } from "./illustrations.js?v=1";
 const GERMAN_FEDERAL_STATES = [
   "Baden-Württemberg", "Bayern", "Berlin", "Brandenburg", "Bremen", "Hamburg",
   "Hessen", "Mecklenburg-Vorpommern", "Niedersachsen", "Nordrhein-Westfalen",
@@ -2123,10 +2124,25 @@ function quickAction(route, title, subtitle) {
   `;
 }
 
-function emptyHTML(title, text) {
+// Illustration je Leerzustand, gewählt nach dem Titel; Ladezustände behalten das kleine Symbol
+const EMPTY_ART = [
+  [/wird geladen|werden geladen/, ""],
+  [/nicht geladen|nicht erreichbar|nicht erstellt/, "error"],
+  [/gefunden|passenden/, "no-results"],
+  [/Reservierung|Sperrzeit/, "empty-reservations"],
+  [/Bestellung|abzuholen|fertiggestellt/, "empty-orders"],
+  [/Bewertung/, "empty-reviews"],
+  [/Schicht/, "empty-shifts"],
+  [/Mitarbeiter|Gäste/, "empty-team"],
+  [/Chat|Nachricht/, "empty-chats"],
+  [/Mitteilung/, "empty-notifications"],
+  [/daten|Tagesbericht|Zahlungen/i, "empty-stats"]
+];
+
+function emptyHTML(title, text, art = (EMPTY_ART.find(([re]) => re.test(title)) || [0, "empty-generic"])[1]) {
   return `
     <div class="empty-state">
-      <span class="bz-empty-icon">${bzIcon("tray")}</span>
+      ${art ? illustration(art, { size: 150 }) : `<span class="bz-empty-icon">${bzIcon("tray")}</span>`}
       <h2>${escapeHTML(title)}</h2>
       <p>${escapeHTML(text)}</p>
     </div>
