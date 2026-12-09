@@ -4,7 +4,9 @@
 // form, timeline/plan. Codeblöcke mit Knopf zum Kopieren. Beim Streamen wird ein noch offener Block als Platzhalter gezeigt.
 // Nur DOM-APIs und textContent. Niemals innerHTML mit Modell- oder Nutzertext. Ungültige Blöcke werden still als Text gezeigt.
 // Wiederverwendbar: der Assistent unten rechts (haviki.js) und die Haviki-App (ai.haviko.de) nutzen dieselbe Datei.
-//   renderMessage(text, { onForm(text), streaming }) -> DocumentFragment
+// 09.12.2026: Block "action" (Aktion mit Bestätigung) zeichnet der Client selbst über ctx.action(block); ohne Rückgabe
+// erscheint nichts (unbekannte Aktions-IDs bekommen nie eine Bestätigung, HAVIKI_PROTOKOLL.md 3.1).
+//   renderMessage(text, { onForm(text), streaming, action(block) }) -> DocumentFragment
 //   messageText(text) -> Klartext (Kopieren, Vorlesen)
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -289,6 +291,18 @@ const BLOCKS = {
     box.append(ol); return box;
   }
 };
+// Aktion mit Bestätigung: Darstellung und Knöpfe liefert der Client (haviki-kit.js), hier nur die Weiterleitung
+BLOCKS.action = (b, ctx) => {
+  if (typeof ctx?.action !== "function") return document.createDocumentFragment();
+  let node = null;
+  try { node = ctx.action(b); } catch { node = null; }
+  return node || document.createDocumentFragment();
+};
+const TREND = { up: "M4 15l6-6 4 4 6-6M14 7h6v6", down: "M4 9l6 6 4-4 6 6M14 17h6v-6" };
+function trendIcon(t) {
+  const g = svg("svg", { viewBox: "0 0 24 24", width: 13, height: 13, fill: "none", stroke: "currentColor", "stroke-width": 2.4, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  g.append(svg("path", { d: TREND[t] })); return g;
+}
 // Kennzahlen als Karten: Wert, Veränderung mit Richtung, kurze Notiz
 BLOCKS.kpi = (b) => {
   const items = list(b.items, 8).filter((x) => x && typeof x === "object" && str(x.label) && str(x.value, 40));
@@ -299,7 +313,7 @@ BLOCKS.kpi = (b) => {
     const c = el("div", "hvk-k");
     c.append(el("span", "hvk-kl", str(it.label, 60)), el("b", "hvk-kv", str(it.value, 40)));
     const ch = str(it.change, 30);
-    if (ch) { const t = ["up", "down", "flat"].includes(it.trend) ? it.trend : /^[+]/.test(ch) ? "up" : /^[-−]/.test(ch) ? "down" : "flat"; c.append(el("span", `hvk-kc hvk-k-${t}`, `${t === "up" ? "▲ " : t === "down" ? "▼ " : ""}${ch}`)); }
+    if (ch) { const t = ["up", "down", "flat"].includes(it.trend) ? it.trend : /^[+]/.test(ch) ? "up" : /^[-−]/.test(ch) ? "down" : "flat"; const k = el("span", `hvk-kc hvk-k-${t}`); if (TREND[t]) k.append(trendIcon(t)); k.append(ch); c.append(k); }
     const n = str(it.note, 120); if (n) c.append(el("span", "hvk-kn", n));
     grid.append(c);
   });
@@ -440,6 +454,7 @@ export function renderMessage(text, ctx = {}) {
 /* ---------- Klartext ---------- */
 function blockText(b) {
   const out = [];
+  if (b.type === "action") return [str(b.title, 120), str(b.summary, 400)].filter(Boolean).join(": ");
   if (str(b.title)) out.push(str(b.title, 120));
   if (str(b.intro)) out.push(str(b.intro, 400));
   list(b.items, 16).forEach((it, i) => {

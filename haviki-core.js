@@ -1,4 +1,7 @@
 // Haviki: Verbindung und gemeinsame Angaben (08.12.2026, Teil 3: Streaming, Fotos, Suche, Anheften, Über mich). Wiederverwendbar für den Assistenten (haviki.js) und die Haviki-App.
+// 09.12.2026 (HAVIKI_PROTOKOLL.md Version 1): Kontext je Aufruf, Kompaktmodus mit Verlauf im Speicher, Aktionen mit Bestätigung,
+// Briefing, Verbindungen, Restaurants, Speisekarte per Foto, Bewertungen. Fehler über reason (reasonText).
+// Lokaler Demo-Modus (nur localhost/127.0.0.1 mit ?demo): openHavikiClient() lädt haviki-demo.js statt echter Aufrufe.
 // Zwei Wege, gleiche Schnittstelle:
 //   mode "api":    HAVIKO Apps (docs.haviko.de usw.). Anfragen an /api/haviki/* auf derselben Adresse (Worker, src/haviki-api.js);
 //                  die Seite sieht kein Token, die Content-Security-Policy bleibt bei connect-src 'self'.
@@ -35,10 +38,61 @@ export const loginUrl = () => {
   return `https://login.haviko.de/id/?from=studio&next=${encodeURIComponent(here)}`;
 };
 
-class HavikiError extends Error {
-  constructor(message, reason = "error", status = 0) { super(message); this.reason = reason; this.status = status; }
+export class HavikiError extends Error {
+  constructor(message, reason = "error", status = 0, extra = null) { super(message); this.reason = reason; this.status = status; this.extra = extra; }
 }
 const OFFLINE = "Keine Verbindung. Bitte prüfe dein Internet und versuche es erneut.";
+// Freundliche Texte je reason (HAVIKI_PROTOKOLL.md Abschnitt 9). Der Server schickt eigene Texte (error/message); diese hier nur als Rückfall.
+export const REASONS = {
+  limit: "Dein Tageskontingent ist aufgebraucht. Morgen geht es weiter.",
+  limit_low: "Dein restliches Kontingent reicht für diese Anfrage nicht mehr.",
+  limit_photo: "Für ein Foto reicht dein restliches Kontingent heute nicht mehr.",
+  global: "Haviki ist heute sehr gefragt. Bitte versuche es später noch einmal.",
+  rate: "Das waren gerade sehr viele Anfragen. Warte bitte einen Moment.",
+  account: "Bitte melde dich mit deiner haviko. ID an.",
+  forbidden: "Dafür fehlt dir die Berechtigung.",
+  second_factor: "Für dieses Restaurant ist ein zusätzlicher Schutz aktiv. Diese Änderung geht nur in der Business-App.",
+  connection_off: "Diese Verbindung ist ausgeschaltet. Du kannst sie unter „Verbindungen“ einschalten.",
+  expired: "Dieser Vorschlag ist abgelaufen. Frag Haviki einfach noch einmal.",
+  not_found: "Das wurde nicht gefunden.",
+  invalid: "Die Anfrage war unvollständig. Bitte versuche es noch einmal.",
+  disabled: "Haviki macht gerade eine kurze Pause. Bitte versuche es später noch einmal.",
+  blocked: "Dein Zugang zu Haviki ist gesperrt.",
+  photo_invalid: "Dieses Foto kann nicht verarbeitet werden. Bitte wähle ein anderes.",
+  photo_rejected: "Dieses Foto kann Haviki nicht verwenden. Bitte wähle ein anderes.",
+  photo_unchecked: "Das Foto konnte gerade nicht geprüft werden. Bitte versuche es gleich noch einmal.",
+  menu_empty: "Auf dem Foto wurden keine Gerichte erkannt. Versuche es mit einem schärferen Foto der Speisekarte.",
+  provider: "Haviki hat gerade nicht geantwortet. Es wurde nichts berechnet. Bitte versuche es noch einmal.",
+  empty: "Haviki hat gerade nicht geantwortet. Es wurde nichts berechnet. Bitte versuche es noch einmal.",
+  offline: OFFLINE,
+  error: "Haviki ist gerade nicht erreichbar. Bitte versuche es gleich noch einmal."
+};
+export const reasonText = (reason, text) => (typeof text === "string" && text.trim().length > 12 ? text.trim() : REASONS[reason] || REASONS.error);
+const reasonOf = (status, body) => (typeof body?.reason === "string" && body.reason) || (status === 401 ? "account" : status === 403 ? "forbidden" : status === 404 ? "not_found" : status === 410 ? "expired" : status === 429 ? "rate" : status === 400 ? "invalid" : "error");
+const UUIDS = (v) => (Array.isArray(v) ? v.filter((x) => UUID.test(x || "")).slice(0, 50) : []);
+const ctxOf = (c) => (c && typeof c === "object" ? { app: /^[a-z]{2,20}$/.test(c.app || "") ? c.app : "haviki", screen: String(c.screen || "").slice(0, 60), restaurantId: UUID.test(c.restaurantId || "") ? c.restaurantId : null } : undefined);
+function historyOf(h) {
+  if (!Array.isArray(h)) return [];
+  let left = 4000; const out = [];
+  for (const m of h.slice(-6)) {
+    if (!m || (m.role !== "user" && m.role !== "assistant") || typeof m.content !== "string" || left <= 0) continue;
+    const content = m.content.slice(0, left); left -= content.length; out.push({ role: m.role, content });
+  }
+  return out;
+}
+
+// Lokaler Demo-Modus: nur auf dem eigenen Rechner (localhost) und nur mit ?demo in der Adresse. Nie in Produktion.
+export const isDemo = () => {
+  try { return ["localhost", "127.0.0.1"].includes(location.hostname) && (new URLSearchParams(location.search).has("demo") || sessionStorage.getItem("haviki.demo") === "1"); } catch { return false; }
+};
+export async function openHavikiClient(opts = {}) {
+  if (isDemo()) {
+    try { sessionStorage.setItem("haviki.demo", "1"); } catch { /* egal */ }
+    const m = await import("./haviki-demo.js?v=1");
+    return m.createDemoClient(opts);
+  }
+  return createHavikiClient(opts);
+}
 
 /* ---------- Sitzung (direct) ---------- */
 function readCookie() {
@@ -162,14 +216,14 @@ export function createHavikiClient({ mode = "api" } = {}) {
       throw new HavikiError("Die Verbindung wurde unterbrochen. Bitte versuche es noch einmal.", "offline");
     }
     if (res.done) return res.done;
-    if (res.err) throw new HavikiError(res.err.error || "Haviki ist gerade nicht erreichbar. Bitte versuche es gleich noch einmal.", res.err.reason || "provider", 502);
+    if (res.err) throw new HavikiError(reasonText(res.err.reason || "provider", res.err.error), res.err.reason || "provider", 502, res.err);
     if (signal?.aborted) throw new HavikiError("Gestoppt.", "stopped");
     throw new HavikiError("Die Verbindung wurde unterbrochen. Bitte versuche es noch einmal.", "offline");
   }
   const direct = mode === "direct";
   const must = (r) => {
-    if (r.status === 401) throw new HavikiError("Bitte melde dich mit deiner haviko. ID an.", "account", 401);
-    if (!r.ok) throw new HavikiError(r.body?.error && typeof r.body.error === "string" && r.body.error.length > 12 ? r.body.error : "Haviki ist gerade nicht erreichbar. Bitte versuche es gleich noch einmal.", r.body?.reason || "error", r.status);
+    if (r.status === 401) throw new HavikiError(REASONS.account, "account", 401);
+    if (!r.ok) { const reason = reasonOf(r.status, r.body); throw new HavikiError(reasonText(reason, r.body?.error), reason, r.status, r.body); }
     return r.body;
   };
   return {
@@ -198,11 +252,13 @@ export function createHavikiClient({ mode = "api" } = {}) {
     },
     async deleteItem(id) { return must(direct ? await viaRpc("haviki_item_delete", { p_id: id }) : await viaApi("item-delete", { method: "POST", body: { id } })); },
     async models() { const v = must(direct ? await viaFunction({ action: "models" }) : await viaApi("models", { method: "POST", body: {} })); return v?.models || []; },
-    async chat({ threadId, message, app, pageTitle, docContext, model, photo = null, regenerate = false, editFrom = null, stream = false, onEvent, signal }) {
-      const body = { action: "chat", threadId: UUID.test(threadId || "") ? threadId : null, message: String(message || "").slice(0, 8000), app, pageTitle: String(pageTitle || "").slice(0, 120), docContext: docContext ? String(docContext).slice(0, 6000) : "", model: model || undefined };
-      if (typeof photo === "string" && photo.startsWith("data:image/jpeg;base64,")) body.photo = photo;
-      if (regenerate) body.regenerate = true;
-      if (Number.isSafeInteger(editFrom) && editFrom > 0) body.editFrom = editFrom;
+    async chat({ threadId, message, app, pageTitle, docContext, model, photo = null, regenerate = false, editFrom = null, stream = false, onEvent, signal, context = null, compact = false, history = null }) {
+      const body = { action: "chat", threadId: compact ? null : UUID.test(threadId || "") ? threadId : null, message: String(message || "").slice(0, 8000), app, pageTitle: String(pageTitle || "").slice(0, 120), docContext: docContext ? String(docContext).slice(0, 6000) : "", model: model || undefined };
+      const c = ctxOf(context); if (c) body.context = c;
+      if (compact) { body.compact = true; body.history = historyOf(history); }
+      if (!compact && typeof photo === "string" && photo.startsWith("data:image/jpeg;base64,")) body.photo = photo;
+      if (!compact && regenerate) body.regenerate = true;
+      if (!compact && Number.isSafeInteger(editFrom) && editFrom > 0) body.editFrom = editFrom;
       if (stream && typeof ReadableStream !== "undefined") return streamChat({ ...body, stream: true }, { onEvent, signal });
       return must(direct ? await viaFunction(body) : await viaApi("chat", { method: "POST", body }));
     },
@@ -223,6 +279,37 @@ export function createHavikiClient({ mode = "api" } = {}) {
     async saveProfile({ about = "", style = "", useData = null }) {
       const b = { p_about: String(about || "").slice(0, 1500), p_style: String(style || "").slice(0, 600), p_use_data: typeof useData === "boolean" ? useData : null };
       return must(direct ? await viaRpc("haviki_profile_save", b) : await viaApi("profile-save", { method: "POST", body: b }));
+    },
+    // Profil für die Seitenleiste (nur Weg über /api, Studio-Seiten lesen es selbst): Name, Initialen, haviko. ID, Bild
+    async me() {
+      if (direct) return null;
+      try {
+        const r = await fetch("/api/me?app=ai", { headers: { "X-Haviko": "1" }, credentials: "same-origin", cache: "no-store" });
+        const v = await r.json();
+        return v?.signedIn ? { name: String(v.name || ""), initials: String(v.initials || ""), havikoId: String(v.havikoId || ""), avatar: v.avatar ? `/api/avatar?v=${encodeURIComponent(v.avatar)}` : null, plus: !!v.plus } : null;
+      } catch { return null; }
+    },
+    /* ---- Haviki erledigt Dinge (HAVIKI_PROTOKOLL.md 3 bis 8) ---- */
+    async restaurants() { const v = must(direct ? await viaRpc("haviki_my_restaurants", {}) : await viaApi("restaurants")); return Array.isArray(v) ? v : []; },
+    async actionsGet(ids) { const list = UUIDS(ids); if (!list.length) return []; const v = must(direct ? await viaRpc("haviki_actions_get", { p_ids: list }) : await viaApi(`actions?ids=${list.join(",")}`)); return Array.isArray(v) ? v : []; },
+    async actionConfirm(id, options = null) {
+      const skip = Array.isArray(options?.skip) ? options.skip.filter((n) => Number.isInteger(n) && n >= 0).slice(0, 60) : null;
+      const opt = skip && skip.length ? { skip } : null;
+      return must(direct ? await viaRpc("haviki_action_confirm", { p_id: id, p_options: opt }) : await viaApi("action-confirm", { method: "POST", body: { id, options: opt } }));
+    },
+    async actionDiscard(id) { return must(direct ? await viaRpc("haviki_action_discard", { p_id: id }) : await viaApi("action-discard", { method: "POST", body: { id } })); },
+    async briefing(restaurantId = null) { const r = UUID.test(restaurantId || "") ? restaurantId : null; return must(direct ? await viaRpc("haviki_briefing", { p_restaurant_id: r }) : await viaApi(`briefing${r ? `?r=${r}` : ""}`)) || {}; },
+    async briefingSentence(context) { return must(direct ? await viaFunction({ action: "briefing_sentence", context: ctxOf(context) }) : await viaApi("briefing-sentence", { method: "POST", body: { context: ctxOf(context) } })) || {}; },
+    async connections() { return must(direct ? await viaRpc("haviki_connections", {}) : await viaApi("connections")) || { master: false, items: [] }; },
+    async connectionSet(key, enabled) { return must(direct ? await viaRpc("haviki_connection_set", { p_key: key, p_enabled: !!enabled }) : await viaApi("connection-set", { method: "POST", body: { key, enabled: !!enabled } })) || { master: false, items: [] }; },
+    async menuPhoto(photo, context) {
+      if (typeof photo !== "string" || !photo.startsWith("data:image/jpeg;base64,")) throw new HavikiError(REASONS.photo_invalid, "photo_invalid", 400);
+      return must(direct ? await viaFunction({ action: "menu_photo", photo, context: ctxOf(context) }) : await viaApi("menu-photo", { method: "POST", body: { photo, context: ctxOf(context) } }));
+    },
+    async reviews(restaurantId) { if (!UUID.test(restaurantId || "")) return []; const v = must(direct ? await viaRpc("haviki_reviews", { p_restaurant_id: restaurantId }) : await viaApi(`reviews?r=${restaurantId}`)); return Array.isArray(v) ? v : []; },
+    async reviewDraft(reviewId, tone, context) {
+      const t = ["freundlich", "sachlich", "herzlich"].includes(tone) ? tone : "freundlich";
+      return must(direct ? await viaFunction({ action: "review_draft", reviewId, tone: t, context: ctxOf(context) }) : await viaApi("review-draft", { method: "POST", body: { reviewId, tone: t, context: ctxOf(context) } }));
     },
     // Fotos gelöschter Chats sofort aus der Ablage entfernen (sonst nachts)
     async cleanup() { try { if (direct) await viaFunction({ action: "cleanup" }); else await viaApi("cleanup", { method: "POST", body: {} }); } catch { /* nachts */ } }

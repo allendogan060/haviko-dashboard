@@ -9266,6 +9266,8 @@ updateOnlineStatus();
   const underMaintenance = await checkMaintenanceMode();
   setInterval(checkMaintenanceMode, 30000);
   setInterval(checkSessionStillValid, 30000);
+  // Haviki hat eine Aktion bestätigt (Preis, Ausverkauft, Sperrtag ...): Daten sofort neu laden
+  window.addEventListener("haviki:action-done", () => checkSessionStillValid());
   setInterval(loadQrOrders, 12000);
   setTimeout(loadQrOrders, 2500);
   if (underMaintenance) return;
